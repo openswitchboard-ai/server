@@ -23,6 +23,14 @@ const TTL_DAYS: Record<EmailTokenPurpose, number> = {
   'renew-all': 14,
 };
 
+/**
+ * The purposes whose correctly signed tokens still work after they expire.
+ * An unsubscribe only ever turns mail off, and a one-click unsubscribe that
+ * fails becomes a spam click instead (review L23): so an old email's
+ * unsubscribe keeps working. The expiry stays in the token for everything else.
+ */
+const HONOURED_AFTER_EXPIRY: EmailTokenPurpose[] = ['unsubscribe'];
+
 /** The purposes whose tokens may be pressed exactly once. */
 const SINGLE_USE: EmailTokenPurpose[] = ['renew-all'];
 
@@ -65,7 +73,9 @@ export function verifyEmailToken(
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
     return { ok: false, reason: 'invalid' };
   }
-  if (Number(expStr) * 1000 < Date.now()) return { ok: false, reason: 'expired' };
+  if (Number(expStr) * 1000 < Date.now() && !HONOURED_AFTER_EXPIRY.includes(purpose)) {
+    return { ok: false, reason: 'expired' };
+  }
   return { ok: true, accountId, jti, expiresAt: new Date(Number(expStr) * 1000) };
 }
 

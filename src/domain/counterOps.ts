@@ -5,7 +5,7 @@
  */
 import { getPool } from '../db.js';
 import { decryptFields, encryptField, generateAccountDataKey, writeConsentEvent } from '../crypto.js';
-import { emailHashes, getAccount } from './accounts.js';
+import { emailHash, emailHashes, emailLimitHash, getAccount } from './accounts.js';
 import { describeStoredGeo, describeStoredReach, reachOfGeo } from '../geo/normalise.js';
 import { countryNameOf } from '../geo/gazetteer.js';
 import type { Config } from '../config.js';
@@ -243,10 +243,31 @@ export async function resumeNonTransactionalEmail(accountId: string): Promise<vo
     `UPDATE accounts SET email_complaint_suppressed_at = NULL WHERE id = $1`,
     [accountId],
   );
+  // The address list too (review M8): the page says email is back on.
+  const email = await accountEmail(accountId, 'email-suppression-lift');
+  if (email) await liftAddressSuppression(email, 'complaint');
 }
 
-/** Address re-verified at the counter after a hard bounce. */
-export async function clearEmailUnreachable(accountId: string): Promise<void> {
+/**
+ * Take the account holder's own address off the suppression list (review M8).
+ * Both spellings: the exact address (rows from before December 2026) and the
+ * inbox (review M7). Only the reason the counter press answers: re-verifying
+ * shows the address takes mail, and turning email back on is consent again.
+ */
+export async function liftAddressSuppression(
+  email: string,
+  reason: 'bounce' | 'complaint',
+): Promise<void> {
+  await getPool().query(
+    `DELETE FROM email_suppressions WHERE email_hash = ANY($1::text[]) AND reason = $2`,
+    [[emailHash(email), emailLimitHash(email)], reason],
+  );
+}
+
+/** Address re-verified at the counter after a hard bounce. `email` is the
+ *  address the code just went to, which the route has checked is this
+ *  account's own. */
+export async function clearEmailUnreachable(accountId: string, email?: string): Promise<void> {
   await writeConsentEvent({
     event: 'email-reverified',
     account_id: accountId,
@@ -255,6 +276,7 @@ export async function clearEmailUnreachable(accountId: string): Promise<void> {
   await getPool().query(`UPDATE accounts SET email_unreachable_at = NULL WHERE id = $1`, [
     accountId,
   ]);
+  if (email) await liftAddressSuppression(email, 'bounce');
 }
 
 /**

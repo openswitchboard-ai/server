@@ -322,7 +322,8 @@ describe('the ceilings over the verification door', () => {
     const body = fn.slice(0, fn.indexOf('\n}\n'));
     expect(body).toContain("interval '15 minutes'");
     expect(body).toContain("interval '24 hours'");
-    // One address, and it is the hash that names it.
-    expect(body).toContain('emailHash(email)');
+    // One inbox, whatever +tag spelling (review M7).
+    expect(body).toContain('sameInboxParams(email)');
+    expect(src).toContain('return [emailLimitHash(email), emailHash(email)];');
   });
 });

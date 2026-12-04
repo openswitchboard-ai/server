@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { DecryptCommand, EncryptCommand } from '@aws-sdk/client-kms';
 import { kms } from '../aws.js';
 import { getPool } from '../db.js';
-import { emailHash } from '../domain/accounts.js';
+import { emailHash, emailLimitHash } from '../domain/accounts.js';
 import type { Config } from '../config.js';
 
 export const VERIFICATION_TTL_MINUTES = 15;
@@ -57,10 +57,10 @@ export async function createVerification(
   const linkToken = `osb_ev_${randomBytes(24).toString('base64url')}`;
   const enc = await kmsEncryptEmail(cfg, email);
   const r = await getPool().query(
-    `INSERT INTO email_verifications (email_hash, email_kms_enc, purpose, code_hash, link_token_hash, expires_at)
-     VALUES ($1,$2,$3,$4,$5, now() + make_interval(mins => ${VERIFICATION_TTL_MINUTES}))
+    `INSERT INTO email_verifications (email_hash, limit_hash, email_kms_enc, purpose, code_hash, link_token_hash, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6, now() + make_interval(mins => ${VERIFICATION_TTL_MINUTES}))
      RETURNING id`,
-    [emailHash(email), enc, purpose, '', sha256hex(linkToken)],
+    [emailHash(email), emailLimitHash(email), enc, purpose, '', sha256hex(linkToken)],
   );
   const id = r.rows[0].id as string;
   // Code hash is salted with the row id so equal codes hash differently.
@@ -89,14 +89,24 @@ export async function createVerification(
 export const VERIFICATIONS_PER_QUARTER_HOUR = 3;
 export const VERIFICATIONS_PER_DAY = 10;
 
+/**
+ * Every code sent to the same inbox, however the address was spelled (review
+ * M7, migration 078). Rows written before limit_hash existed are matched on
+ * their exact hash.
+ */
+const SAME_INBOX = '(limit_hash = $1 OR (limit_hash IS NULL AND email_hash = $2))';
+function sameInboxParams(email: string): [string, string] {
+  return [emailLimitHash(email), emailHash(email)];
+}
+
 export async function verificationRateLimited(email: string): Promise<boolean> {
   const r = await getPool().query(
     `SELECT
        count(*) FILTER (WHERE created_at > now() - interval '15 minutes')::int AS recent,
        count(*) FILTER (WHERE created_at > now() - interval '24 hours')::int AS day
      FROM email_verifications
-     WHERE email_hash = $1`,
-    [emailHash(email)],
+     WHERE ${SAME_INBOX}`,
+    sameInboxParams(email),
   );
   const row = r.rows[0] ?? { recent: 0, day: 0 };
   return row.recent >= VERIFICATIONS_PER_QUARTER_HOUR || row.day >= VERIFICATIONS_PER_DAY;
@@ -126,13 +136,13 @@ export async function unusedCodesHeld(email: string): Promise<boolean> {
   const r = await getPool().query(
     `SELECT count(*)::int AS n
        FROM email_verifications
-      WHERE email_hash = $1
+      WHERE ${SAME_INBOX}
         AND sent_at > now() - interval '7 days'
         AND NOT used
         AND created_at > COALESCE(
-              (SELECT max(created_at) FROM email_verifications WHERE email_hash = $1 AND used),
+              (SELECT max(created_at) FROM email_verifications WHERE ${SAME_INBOX} AND used),
               '-infinity'::timestamptz)`,
-    [emailHash(email)],
+    sameInboxParams(email),
   );
   return (r.rows[0]?.n ?? 0) >= UNUSED_CODES_HELD;
 }

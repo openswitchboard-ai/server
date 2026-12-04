@@ -5521,7 +5521,7 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
       if (!a || (codeHashes.v2 !== a.email_hash_v2 && codeHashes.v1 !== a.email_hash)) {
         return html(reply, pages.messagePage('Wrong account', '<p>That code belongs to a different address.</p>'), 403);
       }
-      await ops.clearEmailUnreachable(s.accountId!);
+      await ops.clearEmailUnreachable(s.accountId!, result.email!);
       return reply.redirect('/', 303);
     });
 
