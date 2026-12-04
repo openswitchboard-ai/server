@@ -7,30 +7,35 @@
  * has been handed over the switchboard no longer holds it. Anything left
  * uncollected is deleted by the sweep 14 days after it was sent.
  *
- * What that rules out is as much of the design as what it allows. A message
- * body never reaches the WORM consent log, the service's own logs, screening,
- * or any aggregate. No model reads a patched-through conversation, because the
- * operator does not read one. The safety of the step comes from its structure
- * instead: only the two accounts of an open stage-4 match can reach a channel,
- * a message is capped at 4000 characters, each side gets 60 an hour, and every
- * message handed to an agent arrives labelled as the other side's words for
- * that agent to show its human rather than to act on.
+ * WHAT READS A MESSAGE ON ITS WAY (rewritten 4 December 2026, review W1: this
+ * header used to say no model reads a conversation, which stopped being true
+ * when the intake pipe came in). Before it is encrypted for the channel, every
+ * message goes through the one intake pipe every other thing a person hands
+ * over goes through (intake/pipe.ts, docs/trust-and-safety.md):
+ *  - a money figure in the words is refused outright (domain/moneyInWords.ts),
+ *    and so is a phone number or an address (domain/contactInWords.ts);
+ *  - a model reads the words for grooming, threats and scams
+ *    (intake/checks/messageSafety.ts). A flag opens a safety review and the
+ *    message is still carried;
+ *  - what passed is written to the safety ledger (safety/ledger.ts), sealed
+ *    to the safety key, which the server can write and cannot read, and is
+ *    deleted after thirty days unless a review preserves it.
+ * A message body never reaches the WORM consent log, the service's own logs or
+ * any aggregate. Beyond that, the step is kept safe by its structure: only the
+ * two accounts of an open stage-4 match can reach a channel, a message is
+ * capped at 4000 characters, each side gets 60 an hour, and every message
+ * handed to an agent arrives labelled as the other side's words for that agent
+ * to show its human rather than to act on.
  *
  * A PHOTO crosses here too, and only here (domain/channelPhoto.ts). The
  * sending human's own browser puts the bytes in a bucket on a presigned link,
  * and the other side's agent is handed a short-lived link to them when it
- * collects. At the send press the service reads them once, in memory, to
- * re-encode them without their hidden details and to screen them by machine
- * (channelPhoto.ts has the whole account), and keeps no copy. The promise is
- * this one: held until collected, collected once, and then gone. No agent can
- * upload one.
-
- *
- * One thing is read before it is carried, and only one: a money figure in the
- * words is refused outright (domain/moneyInWords.ts). The refusal happens in
- * the send, ahead of the encryption, so nothing with a price in it is ever
- * held. That is a check on shape rather than on meaning — no model reads it,
- * and a message that passes is carried unread the same as it always was.
+ * collects. At the send press the service re-encodes them without their hidden
+ * details and has them screened by machine; the line beside a photo is read
+ * the way a message is. A photo that is refused for sexual content or matches
+ * a known abuse image is moved to a quarantine prefix as evidence
+ * (safety/photoQuarantine.ts). Everything else is held until collected,
+ * collected once, and then gone. No agent can upload one.
  *
  * Delivery is therefore AT-MOST-ONCE, and that is stated plainly rather than
  * papered over. The rows are deleted in the same transaction that reads them,

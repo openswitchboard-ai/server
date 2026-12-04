@@ -54,13 +54,14 @@
  * bytes and throws unless the second pass has nothing left to remove and nothing
  * left over, so the page only ever uploads a file it has proved clean.
  *
- * WHAT THE SERVER CAN AND CANNOT DO ABOUT IT. The presign refuses unless the
- * caller states the metadata was removed (`metadata_removed`), so a page that
- * cannot run the script gets no URL to upload with. That is a claim the browser
- * makes, and the server cannot check it without reading the bytes, which is the
- * thing it must not do. What it buys is real all the same: the shipped page can
- * only make the claim after `assertClean` passed, and a browser that runs no
- * script at all cannot upload or press Send.
+ * WHAT THE SERVER DOES ABOUT IT. The presign refuses unless the caller states
+ * the metadata was removed (`metadata_removed`), so a page that cannot run the
+ * script gets no URL to upload with. That is only a claim from the browser, so
+ * the server does not rely on it: at the send press it re-encodes the uploaded
+ * bytes itself with every metadata block dropped (domain/channelPhoto.ts,
+ * reencodeWithoutMetadata), before anything screens or delivers them. This
+ * script is the first strip, so the coordinates never leave the device; the
+ * server's is the one that counts.
  */
 
 /**

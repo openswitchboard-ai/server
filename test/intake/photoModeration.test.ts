@@ -239,10 +239,12 @@ describe('a photo refused for something sexual is held, not destroyed', () => {
     const r = await photoModeration.run(item(), cfg);
     expect(r.outcome).toBe('refuse');
     expect(r.plain_words).toBe(PHOTO_REFUSED);
-    // The original is exactly where it was, and no row claims otherwise.
+    // The original is exactly where it was, and no quarantine row claims
+    // otherwise. The only write moves the photo row's expiry out so the sweep
+    // cannot delete the only copy either (review L9).
     expect(deleted).toEqual([]);
-    expect(rows).toEqual([]);
-    const line = logged.find((l) => l.includes('photo-quarantine-failed'));
+    expect(rows).toEqual([[item().object!.key]]);
+    const line = logged.find((l) => l.includes('"photo-quarantine-failed"'));
     expect(JSON.parse(line!)).toEqual({ event: 'photo-quarantine-failed', match_id: 'm-1' });
   });
 

@@ -900,6 +900,27 @@ export interface PublishOpts {
  * carries the same number as one that came back for its figure, and the agent
  * never has to work out which of its questions belong together.
  */
+/**
+ * The longest a detail's NAME may be (review M4, 4 December 2026). A name is
+ * words the author chose, and a long one is a place to write a phone number
+ * ("call_me_on_zero_four_one_two..."). List items already stop at 40
+ * (domain/lists.ts); a posting now does too. Every name is also read by the
+ * screen, whatever its value (domain/screening.ts, collectFreeText).
+ */
+export const ATTRIBUTE_KEY_MAX = 40;
+
+function assertAttributeKeysShort(attributes: unknown): void {
+  if (!attributes || typeof attributes !== 'object') return;
+  for (const k of Object.keys(attributes)) {
+    if (k.length > ATTRIBUTE_KEY_MAX) {
+      throw Object.assign(
+        new Error(`a detail's name can be up to ${ATTRIBUTE_KEY_MAX} characters`),
+        { validation: ['attributes'] },
+      );
+    }
+  }
+}
+
 export async function publishIntent(
   cfg: Config,
   accountId: string,
@@ -961,6 +982,7 @@ async function runPublish(
   // A detail that is only a mask or a placeholder ("***", "[redacted]") is
   // refused with the rest of the shape (domain/placeholderValues.ts).
   assertNoPlaceholderDetail(card.attributes);
+  assertAttributeKeysShort(card.attributes);
   // One object's own number as a detail (a serial, a certificate) stays off
   // a posting, as it does as an identifier (domain/identifiers.ts).
   assertNoOneObjectDetail(card.attributes);
@@ -1852,6 +1874,7 @@ export async function amendIntent(
   // A mask or a placeholder as a detail, read off the posting as it will
   // stand, as the money check below is (domain/placeholderValues.ts).
   assertNoPlaceholderDetail(next.attributes);
+  assertAttributeKeysShort(next.attributes);
   assertNoOneObjectDetail(next.attributes);
   // AND THE AMENDMENT DOOR OF THE PIPE, which had stood with its checks on it
   // and no caller (20 September 2026). `attributes` is amendable and `kind` is
