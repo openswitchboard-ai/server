@@ -48,7 +48,7 @@ vi.mock('../../src/intake/pipe.js', () => ({ runIntake: async () => ({ outcome: 
 vi.mock('../../src/domain/categoryMisses.js', () => ({ recordCategoryMiss: async () => {} }));
 vi.mock('../../src/domain/quotas.js', async (importOriginal) => {
   const actual = await importOriginal<any>();
-  return { ...actual, checkPublishQuota: async () => {}, recordPublishWithinQuota: async () => {} };
+  return { ...actual, checkPublishQuota: async () => {}, checkDayQuota: async () => {}, recordPublishWithinQuota: async () => {} };
 });
 vi.mock('../../src/domain/shelfPick.js', async (importOriginal) => {
   const actual = await importOriginal<any>();

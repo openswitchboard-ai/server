@@ -396,17 +396,35 @@ export function reachFromOwnPlace(geo: any, country: string | null | undefined, 
   return hasPlace ? `${km} of ${describeStoredGeo(geo)}` : km;
 }
 
-export async function ledgerCards(cfg: Config, accountId: string): Promise<LedgerCard[]> {
+export async function ledgerCards(
+  cfg: Config,
+  accountId: string,
+  opts: { cardId?: string } = {},
+): Promise<LedgerCard[]> {
   const pool = getPool();
   const account = await getAccount(accountId);
   if (!account) return [];
-  const r = await pool.query(
-    `SELECT c.*, (SELECT count(*)::int FROM matches m
-                   WHERE (m.card_want = c.id OR m.card_have = c.id)
-                     AND ${SURFACED_SQL}) AS match_count
-     FROM cards c WHERE c.account_id = $1 ORDER BY c.created_at DESC LIMIT 100`,
-    [accountId],
-  );
+  // ORDINARY POSTINGS FIRST, THEN LIST ITEMS (review M16, 4 December 2026).
+  // The page holds a hundred, newest first, and a collector's list of a
+  // hundred cards pushed every ordinary want off it. And one posting asked for
+  // by id is looked up by id, so its numbers and take-down pages never say
+  // "not on your list" about something that is.
+  const r = opts.cardId
+    ? await pool.query(
+        `SELECT c.*, (SELECT count(*)::int FROM matches m
+                       WHERE (m.card_want = c.id OR m.card_have = c.id)
+                         AND ${SURFACED_SQL}) AS match_count
+         FROM cards c WHERE c.account_id = $1 AND c.id = $2`,
+        [accountId, opts.cardId],
+      )
+    : await pool.query(
+        `SELECT c.*, (SELECT count(*)::int FROM matches m
+                       WHERE (m.card_want = c.id OR m.card_have = c.id)
+                         AND ${SURFACED_SQL}) AS match_count
+         FROM cards c WHERE c.account_id = $1
+         ORDER BY (c.list_id IS NOT NULL), c.created_at DESC LIMIT 100`,
+        [accountId],
+      );
   // One decrypt OPERATION (one WORM audit line) for the whole ledger view.
   const encrypted: Record<string, Buffer> = {};
   for (const row of r.rows) if (row.price_enc) encrypted[row.id] = row.price_enc;

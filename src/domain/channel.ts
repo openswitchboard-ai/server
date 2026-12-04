@@ -543,6 +543,13 @@ export async function receiveMessages(
     );
     await client.query('COMMIT');
     const collected = messages.length;
+    // Reading what the other side said is movement too (review M14,
+    // 4 December 2026): a conversation where one side writes and the other
+    // reads is not a quiet one. Best-effort, after the commit.
+    if (collected) {
+      const { noteMovement } = await import('./sequencer.js');
+      await noteMovement(matchId).catch(() => {});
+    }
     relayLog('channel-message-relayed', {
       channel_id: ch.channelId,
       direction: 'collected',

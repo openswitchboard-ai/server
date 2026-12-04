@@ -5,6 +5,7 @@ import { encryptField } from '../crypto.js';
 import { getAccount } from './accounts.js';
 import {
   OPEN_CARDS_GUARD_SQL,
+  checkDayQuota,
   checkPublishQuota,
   recordPublishWithinQuota,
 } from './quotas.js';
@@ -1989,7 +1990,11 @@ export async function amendIntent(
   // refused. An amend that sends no geo keeps the placement already stored.
   const geo = 'geo' in (patch ?? {}) ? placeCard(next.geo) : keptPlacement(card);
 
-  await checkPublishQuota(accountId, cfg.quotas);
+  // AN AMEND ASKS THE DAY'S COUNT ONLY (review M13, 4 December 2026). It adds
+  // no posting, so the open-postings ceiling has nothing to say about it: at
+  // twenty, every amend was refused with "Withdraw one to post another",
+  // including an amend of a list item, which that ceiling does not even count.
+  await checkDayQuota(accountId, cfg.quotas);
 
   const priceEnc =
     'price' in (patch ?? {})

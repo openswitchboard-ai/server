@@ -27,7 +27,7 @@ vi.mock('../../src/domain/quotas.js', async (importOriginal) => {
   const actual = await importOriginal<any>();
   return {
     ...actual,
-    checkPublishQuota: async () => {},
+    checkPublishQuota: async () => {}, checkDayQuota: async () => {},
     recordPublishWithinQuota: async () => {},
   };
 });

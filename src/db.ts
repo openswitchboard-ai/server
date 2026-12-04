@@ -52,6 +52,21 @@ export async function initDb(cfg: Config): Promise<pg.Pool> {
     database: s.dbname ?? 'osb',
     max: 10,
     ssl,
+    // LIMITS, SO ONE STUCK THING CANNOT HOLD A CONNECTION FOR EVER (review
+    // M21, 4 December 2026). Ten connections serve every request and worker
+    // in this task: a failover, a lock nobody lets go of or a transaction left
+    // open used to keep one of them until the task died. A minute is far past
+    // any statement the service runs; the migrations lift it for themselves.
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: 60_000,
+    idle_in_transaction_session_timeout: 60_000,
+  });
+  // An idle connection the database drops (a failover, a restart) is reported
+  // here. Without a listener it was an unhandled 'error' event, which ends the
+  // process. The pool replaces the connection on its own.
+  pool.on('error', (e: any) => {
+    // eslint-disable-next-line no-console
+    console.error(JSON.stringify({ event: 'db-pool-error', code: e?.code ?? null, message: String(e?.message ?? e).slice(0, 200) }));
   });
   return pool;
 }
@@ -80,6 +95,8 @@ export async function migrate(): Promise<void> {
   const p = getPool();
   const client = await p.connect();
   try {
+    // A migration may rebuild a table or an index: no statement limit here.
+    await client.query('SET statement_timeout = 0');
     await client.query('SELECT pg_advisory_lock(772001)');
     await client.query(
       `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -116,6 +133,7 @@ export async function migrate(): Promise<void> {
     }
   } finally {
     await client.query('SELECT pg_advisory_unlock(772001)').catch(() => {});
+    await client.query('RESET statement_timeout').catch(() => {});
     client.release();
   }
 }

@@ -4514,7 +4514,7 @@ this time, and nothing has moved. Try sending it again from the settlement page.
       cardId: string,
       sess0: Session,
     ): Promise<home.CardNumbersView | undefined> => {
-      const cards = await ops.ledgerCards(cfg, accountId);
+      const cards = UUID_RE.test(cardId) ? await ops.ledgerCards(cfg, accountId, { cardId }) : [];
       const c = cards.find((x) => x.id === cardId);
       if (!c) return undefined;
       const neg = await readNegotiation(accountId, cardId, { purpose: 'counter-numbers-view' });
@@ -4837,8 +4837,9 @@ this time, and nothing has moved. Try sending it again from the settlement page.
     counter.get('/ledger/:id/withdraw', async (req, reply) => {
       const s = await requireSession(req, reply);
       if (!s) return;
-      const cards = await ops.ledgerCards(cfg, s.accountId!);
-      const c = cards.find((x) => x.id === String((req.params as any).id));
+      const wanted = String((req.params as any).id);
+      const cards = UUID_RE.test(wanted) ? await ops.ledgerCards(cfg, s.accountId!, { cardId: wanted }) : [];
+      const c = cards.find((x) => x.id === wanted);
       if (!c) return html(reply, pages.messagePage('Not found', `<p>${NOT_ON_LIST}</p>`), 404);
       const st = ledgerState(c);
       if (st === 'taken down' || st === 'lapsed') return reply.redirect('/ledger', 303);

@@ -81,8 +81,27 @@ function sideOf(row: { account_want: string; swap?: boolean | null }, accountId:
  * rows are reclaimable — see email/send.ts), while accounts that already
  * succeeded are protected by their dedupe keys.
  */
-function tickFailure(label: string, failures: number): void {
-  if (failures) throw new Error(`${label}: ${failures} account(s) failed (will redeliver)`);
+function tickFailure(label: string, failures: number, pass?: TickPass): void {
+  if (!failures) return;
+  if (pass) throw new TickFailure(label, failures, pass);
+  throw new Error(`${label}: ${failures} account(s) failed (will redeliver)`);
+}
+
+/**
+ * A paged tick whose page finished with some accounts failed (review M20,
+ * 4 December 2026). It carries the page's own result, cursor included, so the
+ * ops worker can carry on to the next page AND try this one again, rather
+ * than rethrowing: a rethrow lost the cursor, the same page failed on the same
+ * account five times over, and every account after it got nothing, every tick.
+ */
+export class TickFailure extends Error {
+  constructor(
+    label: string,
+    readonly failures: number,
+    readonly pass: TickPass,
+  ) {
+    super(`${label}: ${failures} account(s) failed`);
+  }
 }
 
 function logAccountFailure(label: string, accountId: string, e: any): void {
@@ -469,8 +488,9 @@ export async function runSummonsBatch(
       logAccountFailure(`summons-batch:${cadence}`, accountId, e);
     }
   }
-  tickFailure(`summons-batch:${cadence}`, failures);
-  return { sent, next: pageEnd(accounts.rows, (r) => r.id) };
+  const pass: TickPass = { sent, next: pageEnd(accounts.rows, (r) => r.id) };
+  tickFailure(`summons-batch:${cadence}`, failures, pass);
+  return pass;
 }
 
 // ---------------------------------------------------------------------------
@@ -582,8 +602,9 @@ export async function runDigestTick(
       logAccountFailure(`digest:${cadence}`, row.id, e);
     }
   }
-  tickFailure(`digest:${cadence}`, failures);
-  return { sent, next: pageEnd(accounts.rows, (r) => r.id) };
+  const pass: TickPass = { sent, next: pageEnd(accounts.rows, (r) => r.id) };
+  tickFailure(`digest:${cadence}`, failures, pass);
+  return pass;
 }
 
 // ---------------------------------------------------------------------------
@@ -653,6 +674,7 @@ export async function runRenewalTick(cfg: Config, after?: string): Promise<TickP
       logAccountFailure('renewal', accountId, e);
     }
   }
-  tickFailure('renewal', failures);
-  return { sent, next: pageEnd(due.rows, (r) => r.account_id) };
+  const pass: TickPass = { sent, next: pageEnd(due.rows, (r) => r.account_id) };
+  tickFailure('renewal', failures, pass);
+  return pass;
 }
