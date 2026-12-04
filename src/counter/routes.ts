@@ -23,6 +23,7 @@ import {
   killSwitchLimiter,
   assistantDisconnectLimiter,
   pinAttemptLimiter,
+  codeCheckLimiter,
   rateLimitBypassed,
   verificationEmailLimiter,
 } from '../abuseLimit.js';
@@ -295,8 +296,29 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
       }
     });
 
+    // NO PAGE ON THIS HOST IS KEPT BY THE BROWSER (review L6, 4 December
+    // 2026). Every one is about one signed-in person, and some carry a key or
+    // a name: a shared family device must not be able to bring one back from
+    // history or the back button.
     const html = (reply: FastifyReply, body: string, code = 200) =>
-      reply.code(code).type('text/html').send(body);
+      reply.code(code).header('cache-control', 'no-store').type('text/html').send(body);
+
+    // Too many code checks from one connection (review M1): answered before
+    // the code is looked at, on all three doors that check one.
+    const codeChecksSpent = async (req: FastifyRequest): Promise<boolean> => {
+      if (!(!rateLimitBypassed(req.headers as Record<string, unknown>, cfg) && await codeCheckLimiter.limited(req.ip))) return false;
+      req.log.warn({ ip: req.ip }, 'code-check: per-IP limit hit');
+      return true;
+    };
+    const tooManyCodeChecks = (reply: FastifyReply) =>
+      html(
+        reply,
+        pages.messagePage(
+          'Too many tries',
+          '<p>Too many codes have been tried from this connection. Wait a quarter of an hour and try again.</p>',
+        ),
+        429,
+      );
 
     /** The three lines a settlement charges the buyer, written out for a
      *  human. The seller receives the agreed amount in full; the introductory
@@ -964,13 +986,22 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
     };
 
     counter.post('/verify', async (req, reply) => {
+      if (await codeChecksSpent(req)) return tooManyCodeChecks(reply);
       const b: any = req.body ?? {};
       const result = await verifyByCode(cfg, String(b.verification_id ?? ''), String(b.code ?? ''));
       return finishVerification(req, reply, result, String(b.verification_id ?? ''));
     });
 
+    // The emailed link: a visit shows a button, and only the button's POST
+    // spends the link and signs in (review M19; pages.linkSignInPage).
     counter.get('/verify', async (req, reply) => {
       const t = String((req.query as any)?.t ?? '');
+      if (!t) return html(reply, pages.linkDeadPage('invalid'), 404);
+      return html(reply, pages.linkSignInPage(t));
+    });
+
+    counter.post('/verify/link', async (req, reply) => {
+      const t = String((req.body as any)?.t ?? '');
       if (!t) return html(reply, pages.linkDeadPage('invalid'), 404);
       const result = await verifyByLinkToken(cfg, t);
       return finishVerification(req, reply, result);
@@ -1007,6 +1038,17 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
       void html(reply, pages.confirmItsYouPage(c, next));
       return false;
     };
+
+    // "Sign out everywhere else" (review M6). The session in front of the
+    // person is enough: the worst anyone can do with it is sign the owner out,
+    // and the owner signs back in with an emailed code.
+    counter.post('/security/sign-out-others', async (req, reply) => {
+      const s = await requireSession(req, reply);
+      if (!s) return;
+      const ended = await sess.endOtherSessions(s.accountId!, s.id);
+      req.log.info({ account_id: s.accountId, ended }, 'security: signed out everywhere else');
+      return reply.redirect('/security?signed_out=1', 303);
+    });
 
     counter.get('/security', async (req, reply) => {
       const s = await requireSession(req, reply);
@@ -1069,7 +1111,8 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
                 .replace(' am', 'am')
                 .replace(' pm', 'pm')}`
             : undefined,
-        }),
+        },
+        (req.query as any)?.signed_out ? 'Every other browser and device is signed out.' : undefined),
       );
     });
 
@@ -1176,6 +1219,8 @@ in on this device and lets you approve what is waiting.</p>
         return html(reply, pages.confirmItsYouPage(await ceremonyFor(s.accountId!, sess.isStronglyElevated(s), a), '/pin'), 403);
       }
       await ops.setAccountPin(s.accountId!, await hashPin(pin));
+      // A new PIN ends every other session on the account (review M6).
+      await sess.endOtherSessions(s.accountId!, s.id);
       // Set behind the account's own credential (or inside registration, where
       // there is none yet), so nothing about this PIN waits.
       await clearPinHold(s.accountId!);
@@ -1268,6 +1313,7 @@ in on this device and lets you approve what is waiting.</p>
       const s = await requireSession(req, reply);
       if (!s) return;
       if (!(await recoverable(s.accountId!))) return reply.redirect('/security', 303);
+      if (await codeChecksSpent(req)) return tooManyCodeChecks(reply);
       const b: any = req.body ?? {};
       const vid = String(b.verification_id ?? '');
       const result = await verifyByCode(cfg, vid, String(b.code ?? ''));
@@ -1301,6 +1347,7 @@ in on this device and lets you approve what is waiting.</p>
       // The hold first, then the PIN, so the new PIN never stands unheld.
       const from = await holdRecoveredPin(s.accountId!);
       await ops.setAccountPin(s.accountId!, await hashPin(pin));
+      await sess.endOtherSessions(s.accountId!, s.id); // review M6
       // At once, and before the page answers: this is the one line that tells
       // the owner if it was not them.
       const email = await ops.accountEmail(s.accountId!, 'security-notice');
@@ -1381,6 +1428,8 @@ in on this device and lets you approve what is waiting.</p>
       const enrolledHeld =
         (await passkeyHeldUntil(s.accountId!, enrolledId)) ?? (await pinHeldUntil(s.accountId!));
       await sess.elevateSession(s.id, PIN_ELEVATION_MINUTES, enrolledHeld ? 'code' : 'passkey');
+      // A new passkey ends every other session on the account (review M6).
+      await sess.endOtherSessions(s.accountId!, s.id);
       if (had) {
         const email = await ops.accountEmail(s.accountId!, 'security-notice');
         if (email) {
@@ -5453,6 +5502,7 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
     counter.post('/reverify/verify', async (req, reply) => {
       const s = await requireSession(req, reply);
       if (!s) return;
+      if (await codeChecksSpent(req)) return tooManyCodeChecks(reply);
       const b: any = req.body ?? {};
       const result = await verifyByCode(cfg, String(b.verification_id ?? ''), String(b.code ?? ''));
       if (!result.ok) {

@@ -11,7 +11,7 @@ import { emailHash } from '../domain/accounts.js';
 import type { Config } from '../config.js';
 
 export const VERIFICATION_TTL_MINUTES = 15;
-const MAX_CODE_ATTEMPTS = 5;
+export const MAX_CODE_ATTEMPTS = 5;
 
 const sha256hex = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -161,24 +161,31 @@ export async function verifyByCode(
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verificationId)) {
     return { ok: false, reason: 'not-found' };
   }
-  const r = await getPool().query('SELECT * FROM email_verifications WHERE id = $1', [
-    verificationId,
-  ]);
-  const row: VerificationRow | undefined = r.rows[0];
-  if (!row) return { ok: false, reason: 'not-found' };
-  if (row.used) return { ok: false, reason: 'used' };
-  if (new Date(row.expires_at) < new Date()) return { ok: false, reason: 'expired' };
-  if (row.attempts >= MAX_CODE_ATTEMPTS) return { ok: false, reason: 'locked' };
+  // THE TRY IS COUNTED BEFORE THE CODE IS LOOKED AT (review M1, 4 December
+  // 2026), in the same statement that checks the count, so a burst of
+  // guesses sent at once cannot all read "four tries so far" and all be
+  // compared. A try that finds no row to count is answered with why.
+  const claimed = await getPool().query(
+    `UPDATE email_verifications SET attempts = attempts + 1
+      WHERE id = $1 AND NOT used AND expires_at >= now() AND attempts < $2
+      RETURNING *`,
+    [verificationId, MAX_CODE_ATTEMPTS],
+  );
+  const row: VerificationRow | undefined = claimed.rows[0];
+  if (!row) {
+    const r = await getPool().query('SELECT * FROM email_verifications WHERE id = $1', [
+      verificationId,
+    ]);
+    const seen: VerificationRow | undefined = r.rows[0];
+    if (!seen) return { ok: false, reason: 'not-found' };
+    if (seen.used) return { ok: false, reason: 'used' };
+    if (new Date(seen.expires_at) < new Date()) return { ok: false, reason: 'expired' };
+    return { ok: false, reason: 'locked' };
+  }
   const expected = Buffer.from(row.code_hash, 'utf8');
   const actual = Buffer.from(sha256hex(`${code.trim()}:${row.id}`), 'utf8');
   const match = expected.length === actual.length && timingSafeEqual(expected, actual);
-  if (!match) {
-    await getPool().query(
-      'UPDATE email_verifications SET attempts = attempts + 1 WHERE id = $1',
-      [verificationId],
-    );
-    return { ok: false, reason: 'bad-code' };
-  }
+  if (!match) return { ok: false, reason: 'bad-code' };
   const upd = await getPool().query(
     'UPDATE email_verifications SET used = true WHERE id = $1 AND NOT used RETURNING id',
     [verificationId],

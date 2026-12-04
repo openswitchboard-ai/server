@@ -139,6 +139,23 @@ export async function rotateSession(
   return fresh;
 }
 
+/**
+ * EVERY OTHER SESSION ENDS (review M6, 4 December 2026).
+ *
+ * A new way into the account (a PIN set or changed, a passkey added) and the
+ * "sign out everywhere else" button both end every session on the account but
+ * the one in front of the person. Without it, someone who got in through an
+ * inbox kept their seven days however the owner answered the notice email.
+ * Returns how many ended.
+ */
+export async function endOtherSessions(accountId: string, keepSessionId: string): Promise<number> {
+  const r = await getPool().query(
+    'DELETE FROM counter_sessions WHERE account_id = $1 AND id <> $2',
+    [accountId, keepSessionId],
+  );
+  return r.rowCount ?? 0;
+}
+
 export async function setOauthCtx(sessionId: string, ctx: any): Promise<void> {
   await getPool().query('UPDATE counter_sessions SET oauth_ctx = $2 WHERE id = $1', [
     sessionId,

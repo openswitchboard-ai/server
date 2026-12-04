@@ -981,6 +981,9 @@ ${detail ? `<span class="nav-d">${esc(detail)}</span>` : ''}
 <span class="nav-d">Six or more digits you type.</span></a>
 </div>
 <p class="small muted">Lost both? A code we email you signs you back in.</p>
+<h2>Signed in somewhere else?</h2>
+<p class="small muted">Signs out every other browser and device on this account. This one stays signed in.</p>
+<form method="POST" action="/security/sign-out-others"><button type="submit" class="secondary">Sign out everywhere else</button></form>
 ${receivers}
 <a class="btn secondary" href="/">Back</a>`);
 }
@@ -1179,6 +1182,23 @@ export function linkDeadPage(reason: 'used' | 'expired' | 'invalid'): string {
   return layout(title, `${text}
 <p>${esc(FRESH_LINK_ON_MAIN_PAGE)}</p>
 <a class="btn secondary" href="/">Go to your main page</a>`);
+}
+
+/**
+ * The emailed sign-in link lands here, and only the button signs in (review
+ * M19, 4 December 2026). Mail scanners open every link in a message; when a
+ * plain visit signed in, the scanner used the link up and the person was told
+ * "already used". The button posts the link back from this page, so a visit
+ * spends nothing, and another site cannot sign a browser into its own account.
+ */
+export function linkSignInPage(token: string): string {
+  return layout('Sign in', `<h1>Sign in.</h1>
+<p class="lead">Press the button to finish signing in.</p>
+<form method="POST" action="/verify/link">
+  <input type="hidden" name="t" value="${esc(token)}">
+  <button type="submit">Sign in</button>
+</form>
+<p class="small muted">If you didn't ask to sign in, close this page. Nothing happens unless you press the button.</p>`);
 }
 
 /**

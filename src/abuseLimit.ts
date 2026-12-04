@@ -334,6 +334,17 @@ export const assistantDisconnectLimiter = makeIpLimiter(20, 60 * 60 * 1000, 'ass
 export const pinAttemptLimiter = makeIpLimiter(10, 60 * 1000, 'pin-attempt');
 
 /**
+ * Emailed-code checks: 30 per IP per 15 minutes (review M1, 4 December 2026).
+ *
+ * Each code locks after five wrong tries (counter/verification.ts), counted in
+ * one statement before the comparison so a burst cannot race past it. This
+ * sits in front of all three doors that check a code (/verify,
+ * /pin/recover/verify, /reverify/verify) so one connection cannot work through
+ * code after code. A person mistyping makes a handful.
+ */
+export const codeCheckLimiter = makeIpLimiter(30, 15 * 60 * 1000, 'code-check');
+
+/**
  * Sessions made for nobody yet: 10 per IP per minute.
  *
  * The passkey sign-in button and the start of an assistant's authorisation
