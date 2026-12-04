@@ -11,7 +11,7 @@
  */
 import { contactDetails } from './checks/contactDetails.js';
 import { denyListPath } from './checks/denyListPath.js';
-import { messageSafety } from './checks/messageSafety.js';
+import { messageSafety, SAFETY_REVIEW_REASON, UNREADABLE_DETAIL } from './checks/messageSafety.js';
 import { modelScreen } from './checks/modelScreen.js';
 import { moneyFigure } from './checks/moneyFigure.js';
 import { photoHashMatch } from './checks/photoHashMatch.js';
@@ -48,7 +48,9 @@ export const CHECKS: Check[] = [
   photoModeration,
   // Last of all, and on purpose: it is the one check that cannot refuse, so
   // nothing is ever bought by running it ahead of a check that can. A message
-  // already going back for carrying a figure never costs this call.
+  // going back for a figure or a contact detail is still read by it, after
+  // the refusal (READ_AFTER_REFUSAL below); any other refusal never costs
+  // this call.
   messageSafety,
 ];
 
@@ -74,6 +76,21 @@ export function checksForDoor(door: IntakeItem['door'], checks: Check[] = CHECKS
  * two-keyholder ceremony, which is exactly where the words of a report belong.
  */
 export const REFUSAL_FREE_DOORS: ReadonlySet<IntakeItem['door']> = new Set(['report']);
+
+/**
+ * THE REFUSALS THE GROOMING CHECK STILL READS (review L10; Lachlan, 4 December
+ * 2026). "Text me on 04…" is refused for its phone number before the safety
+ * classifier is paid to read it, and a refusal keeps no words. That is right
+ * for almost every such message and wrong for the one aimed at a young person,
+ * which used to leave no trace at all. So a message turned back for a figure or
+ * a contact detail is still read by `messageSafety`. It goes back either way.
+ * Only if the classifier FLAGS it are its words kept, sealed in the ledger, and
+ * a safety review opened, the same as a flagged message that went through.
+ * Anything else refused keeps the reason code and nothing more, as before. A
+ * verdict the model could not give is not a flag here: nothing was delivered,
+ * so there is nothing for the unreadable case to guard.
+ */
+export const READ_AFTER_REFUSAL: ReadonlySet<string> = new Set(['moneyFigure', 'contactDetails']);
 
 export interface IntakeOptions {
   ledger?: Ledger;
@@ -132,6 +149,26 @@ export async function runIntake(
     }
     results.push(result);
     if (result.outcome === 'refuse') break;
+  }
+  const refusal = results.find((r) => r.outcome === 'refuse');
+  if (refusal && READ_AFTER_REFUSAL.has(refusal.name)) {
+    const safety = checksForDoor(item.door, opts.checks ?? CHECKS).find(
+      (c) => c.name === 'messageSafety',
+    );
+    if (safety && !results.some((r) => r.name === 'messageSafety')) {
+      try {
+        const r = await safety.run(item, cfg);
+        if (
+          r.outcome === 'hold' &&
+          r.reason_code === SAFETY_REVIEW_REASON &&
+          r.detail !== UNREADABLE_DETAIL
+        ) {
+          results.push(r);
+        }
+      } catch {
+        /* the message is going back either way; a read that failed keeps nothing */
+      }
+    }
   }
   const decisive =
     results.find((r) => r.outcome === 'refuse') ?? results.find((r) => r.outcome === 'hold');

@@ -31,7 +31,7 @@
  * export ceremony (scripts/safety/export.mts).
  */
 import { getPool } from '../db.js';
-import { preserveEntriesForMatch } from './ledger.js';
+import { flaggedAfterRefusal, preserveEntriesForMatch } from './ledger.js';
 import {
   SAFETY_REVIEW_REASON,
   flagsFromDetail,
@@ -68,8 +68,12 @@ export interface ReviewOutcome {
 
 /** Whether this verdict is the one this file exists for. */
 export function isSafetyReviewVerdict(verdict: Verdict): boolean {
-  return verdict.outcome === 'hold' && verdict.reason_code === SAFETY_REVIEW_REASON;
+  return (
+    (verdict.outcome === 'hold' && verdict.reason_code === SAFETY_REVIEW_REASON) ||
+    flaggedAfterRefusal(verdict)
+  );
 }
+
 
 /**
  * Open one. Called from the pipe, straight after the ledger write, because the
