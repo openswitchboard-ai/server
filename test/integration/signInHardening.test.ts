@@ -29,9 +29,12 @@ async function startLogin(jar: Jar, email: string): Promise<string> {
 }
 
 d('sign-in hardening (review batch 1a)', () => {
+  // Two accounts: an address may be sent three codes a quarter hour, and the
+  // first account spends all three (registration, M1, M19).
   let actor: TestActor;
+  let second: TestActor;
   beforeAll(async () => {
-    actor = await registerActor();
+    [actor, second] = await Promise.all([registerActor(), registerActor()]);
   }, 120_000);
 
   it('M1: twelve wrong codes at once spend five tries, then even the right code is locked', async () => {
@@ -80,14 +83,14 @@ d('sign-in hardening (review batch 1a)', () => {
 
   it('M6 and L6: sign out everywhere else ends the other browser and keeps this one', async () => {
     const other = new Jar();
-    await counterLogin(other, actor.email);
+    await counterLogin(other, second.email);
     expect((await counterFetch(other, '/security')).status).toBe(200);
-    const mine = await counterFetch(actor.jar, '/security');
+    const mine = await counterFetch(second.jar, '/security');
     expect(mine.status).toBe(200);
     expect(mine.headers.get('cache-control')).toBe('no-store');
-    const press = await counterFetch(actor.jar, '/security/sign-out-others', form({}));
+    const press = await counterFetch(second.jar, '/security/sign-out-others', form({}));
     expect(press.status).toBe(303);
-    const after = await counterFetch(actor.jar, '/security?signed_out=1');
+    const after = await counterFetch(second.jar, '/security?signed_out=1');
     expect(after.status).toBe(200);
     expect(await after.text()).toContain('Every other browser and device is signed out.');
     const gone = await counterFetch(other, '/security');
