@@ -188,16 +188,21 @@ export async function refineIntent(
   // does not send, so adding an identifier never costs a posting its words.
   const ids = input?.identifiers === undefined ? undefined : readIdentifiers(input.identifiers);
   if (ids && !ids.ok) throw identifierError(ids);
-  if (!also.phrases.length && input?.also_called === undefined && !ids) {
+  // EACH LIST LEFT OUT STAYS AS IT IS (review L3, 4 December 2026). A call
+  // that sends only not_these used to be refused, and one that sent only
+  // also_called wiped what the person had ruled out. Now a list sent replaces
+  // that list (an empty one clears it), a list left out keeps the row's, and
+  // only a call that sends none of the three is refused.
+  if (input?.also_called === undefined && input?.not_these === undefined && !ids) {
     throw Object.assign(
-      new Error('say at least one other way your human says it'),
+      new Error('say at least one other way your human says it, or something it is not'),
       { validation: ['also_called'] },
     );
   }
   const alsoCalled =
-    ids && input?.also_called === undefined ? phrasesOnRow(card.also_called) : also.phrases;
+    input?.also_called === undefined ? phrasesOnRow(card.also_called) : also.phrases;
   const notThese =
-    ids && input?.not_these === undefined ? phrasesOnRow(card.not_these) : nots.phrases;
+    input?.not_these === undefined ? phrasesOnRow(card.not_these) : nots.phrases;
   const identifiers = ids?.ok ? ids.identifiers : undefined;
 
   // The words change, so their version does, in the same statement (migration

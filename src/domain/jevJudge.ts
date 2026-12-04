@@ -133,8 +133,15 @@ export function noulsOf(answers: Record<string, JevAnswer>): JevNouls | undefine
  * Jev's own tier for one pair, before the near-miss floor. Pure. The parts
  * guard is the rules' own, read on the two postings in want -> have order.
  */
-export function jevTier(nouls: JevNouls, want: PostingWords, have: PostingWords): Exclude<Tier, 'near-miss'> {
-  if (nouls.same_kind >= JEV_SURE_SAME_KIND_MIN && nouls.compatible >= JEV_SURE_COMPATIBLE_MIN) {
+export function jevTier(
+  nouls: JevNouls,
+  want: PostingWords,
+  have: PostingWords,
+  /** The owners' reputation bump (matchRules.ts), added to the SURE bars as the rules add it to theirs. */
+  bump = 0,
+): Exclude<Tier, 'near-miss'> {
+  const b = Number.isFinite(bump) && bump > 0 ? bump : 0;
+  if (nouls.same_kind >= JEV_SURE_SAME_KIND_MIN + b && nouls.compatible >= JEV_SURE_COMPATIBLE_MIN + b) {
     return partsGuardAllowsSure(want, have) ? 'sure' : 'possible';
   }
   if (nouls.same_kind >= JEV_POSSIBLE_SAME_KIND_MIN && nouls.compatible > JEV_POSSIBLE_COMPATIBLE_ABOVE) {
@@ -179,6 +186,15 @@ export interface JudgeRequest {
   rulesTier: Tier;
   /** The two postings carry the same identifier (matchTiers.ts, A SHARED IDENTIFIER). */
   sharedIdentifier?: boolean;
+  /**
+   * One side said the thing is NOT what the other describes (not_these). The
+   * rules never let such a pair be SURE, and nor may Jev (review M9,
+   * 4 December 2026): Jev is never sent the not_these words, so its SURE is
+   * capped at POSSIBLE here.
+   */
+  capAtPossible?: boolean;
+  /** The larger of the two owners' reputation bumps, added to Jev's SURE bars. */
+  bump?: number;
 }
 
 export interface JudgeVerdict {
@@ -253,14 +269,15 @@ export async function judgeWithJev(
           });
           return;
         }
-        const said = jevTier(nouls, req.want, req.have);
-        const own = req.sharedIdentifier ? identifierSettles(said, nouls) : said;
+        const said = jevTier(nouls, req.want, req.have, req.bump ?? 0);
+        const settled = req.sharedIdentifier && !req.capAtPossible ? identifierSettles(said, nouls) : said;
+        const own = req.capAtPossible && settled === 'sure' ? 'possible' : settled;
         const tier = flooredTier(own, req.rulesTier, nouls.same_kind);
         out.set(req.key, {
           tier,
           jevTier: own,
           floored: tier !== own,
-          ...(own !== said ? { identifierSettled: true } : {}),
+          ...(settled !== said ? { identifierSettled: true } : {}),
           nouls,
           latencyMs: result.latencyMs ?? Date.now() - started,
         });

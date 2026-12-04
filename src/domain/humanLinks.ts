@@ -23,7 +23,7 @@ import { getPool } from '../db.js';
 import { OsbError } from '../protocol.js';
 import { getHearsVia } from './accounts.js';
 import { readLaneFacts, sayFor } from './lanes.js';
-import { assertNotSwap, getMatch, ownCardId, sideOf, type MatchRow } from './matches.js';
+import { assertNotSwap, getMatch, inLineSentence, ownCardId, sideOf, type MatchRow } from './matches.js';
 import { categoryPhrase, ownThingPhrase } from './matchRules.js';
 import { validateMandate, validateOfferNote, type Mandate } from './negotiation.js';
 import { APPROVAL_LINK_TTL_MINUTES, createApprovalLink, signLink } from '../counter/links.js';
@@ -163,6 +163,15 @@ export async function sendNumberLink(
   // No page for a figure on a swap (domain/swaps.ts): the refusal says why,
   // and no link is minted that could only ever be refused when pressed.
   assertNotSwap(m);
+  // Nor on one that has ended, or one still in line (review M5, 4 December
+  // 2026): the figure behind the page would be refused (domain/offers.ts).
+  if (m.state !== 'open') throw new OsbError('NOT_UNLOCKED_YET');
+  if (m.live === false) {
+    const facts = await readLaneFacts(accountId);
+    throw new OsbError('NOT_UNLOCKED_YET', {
+      human_action: inLineSentence(facts.arrangement, facts.hearsVia),
+    });
+  }
   const amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     throw Object.assign(new Error('a number to send is more than nothing'), { validation: true });

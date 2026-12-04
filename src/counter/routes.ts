@@ -2221,6 +2221,8 @@ in on this device and lets you approve what is waiting.</p>
       if (row.action === 'offer-send') {
         const m = await getMatch(row.ref_id);
         if (!m || m.state !== 'open') return { error: 'This match is no longer open.' };
+        // Still in line: nothing to send a figure on yet (review M5).
+        if (m.live === false) return { error: "You're in line for this one. A figure can go once it's your turn." };
         let side: 'want' | 'have';
         try {
           side = sideOf(m, accountId);

@@ -1659,6 +1659,13 @@ const WRITE_TOOLS = new Set([
   'refine_intent',
   'propose_trade',
   'answer_trade',
+  // Review L21 (4 December 2026): these change state too, and an amend costs
+  // a screening model call, so a loop of them had no ceiling.
+  'amend_intent',
+  'withdraw_intent',
+  'withdraw_list',
+  'standing_arrangement',
+  'open_conversation',
 ]);
 
 /**
