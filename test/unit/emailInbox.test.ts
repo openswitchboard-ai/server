@@ -37,6 +37,9 @@ describe('M7: one inbox, many spellings', () => {
   it('keeps dots everywhere else', () => {
     expect(canonicalEmail('a.nn@example.com')).toBe('a.nn@example.com');
   });
+  it('keeps the labels on the SES mailbox simulator, where each is its own address', () => {
+    expect(canonicalEmail('success+a1@simulator.amazonses.com')).toBe('success+a1@simulator.amazonses.com');
+  });
   it('leaves odd shapes alone', () => {
     expect(canonicalEmail('+x@example.com')).toBe('+x@example.com');
     expect(canonicalEmail('no-at-sign')).toBe('no-at-sign');

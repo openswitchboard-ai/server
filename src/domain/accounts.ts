@@ -90,6 +90,9 @@ export function emailHash(email: string): string {
  * goes; for Gmail the dots go too and googlemail.com reads as gmail.com.
  */
 const GMAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com']);
+/** Amazon SES's mailbox simulator: every +label is its own test address and
+ *  nobody reads any of them, so its labels are kept. */
+const LABELS_KEPT = new Set(['simulator.amazonses.com']);
 
 export function canonicalEmail(email: string): string {
   const e = email.trim().toLowerCase();
@@ -97,6 +100,7 @@ export function canonicalEmail(email: string): string {
   if (at <= 0) return e;
   let local = e.slice(0, at);
   let domain = e.slice(at + 1);
+  if (LABELS_KEPT.has(domain)) return e;
   const plus = local.indexOf('+');
   if (plus > 0) local = local.slice(0, plus);
   if (GMAIL_DOMAINS.has(domain)) {
