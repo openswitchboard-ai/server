@@ -137,7 +137,12 @@ d('0.F matching engine gates against live deployment', { timeout: 420_000 }, () 
     ]);
     [hank, ...buyers] = await Promise.all([mk('Hank'), mk('Ben'), mk('Bella'), mk('Boris')]);
     [ivy, jack] = await Promise.all([mk('Ivy'), mk('Jack')]);
-    kAccounts = await Promise.all([mk('Kay1'), mk('Kay2'), mk('Kay3'), mk('Kay4')]);
+    // The pulse floor counts distinct people (L11), so each pulse card has
+    // its own poster: Kay0-9 post one card to the 10-cell, Kay0-8 one to the 9-cell.
+    kAccounts = [];
+    for (let i = 0; i < 10; i += 5) {
+      kAccounts.push(...(await Promise.all(Array.from({ length: 5 }, (_, j) => mk(`Kay${i + j}`)))));
+    }
     fillers = [];
     for (let i = 0; i < 14; i += 7) {
       fillers.push(
@@ -204,8 +209,8 @@ d('0.F matching engine gates against live deployment', { timeout: 420_000 }, () 
     const kCard = (bucket: string) =>
       card('WANT', 'goods.toys-games', bucket, { attributes: { condition: 'good', item: 'board game' } });
     const kPub: Promise<string>[] = [];
-    for (let i = 0; i < 9; i++) kPub.push(publish(kAccounts[i < 5 ? 0 : 1], kCard(K9_B)));
-    for (let i = 0; i < 10; i++) kPub.push(publish(kAccounts[i < 5 ? 2 : 3], kCard(K10_B)));
+    for (let i = 0; i < 9; i++) kPub.push(publish(kAccounts[i], kCard(K9_B)));
+    for (let i = 0; i < 10; i++) kPub.push(publish(kAccounts[i], kCard(K10_B)));
     const kIds = await Promise.all(kPub);
 
     // Filler city background: mixed categories/types/prices, own bucket.
@@ -249,12 +254,10 @@ d('0.F matching engine gates against live deployment', { timeout: 420_000 }, () 
       waitForCardState(hank.accessToken, hankHave, ['PUBLISHED']),
       ...buyers.map((b, i) => waitForCardState(b.accessToken, buyerWants[i], ['PUBLISHED'])),
       waitForCardState(ivy.accessToken, ivyHave, ['PUBLISHED']),
-      // One poller per account (kAccounts hold 5 cards each): parallel
-      // single-card waits on one token burn the shared hourly read ceiling.
-      waitForCardStates(kAccounts[0].accessToken, kIds.slice(0, 5), ['PUBLISHED']),
-      waitForCardStates(kAccounts[1].accessToken, kIds.slice(5, 9), ['PUBLISHED']),
-      waitForCardStates(kAccounts[2].accessToken, kIds.slice(9, 14), ['PUBLISHED']),
-      waitForCardStates(kAccounts[3].accessToken, kIds.slice(14), ['PUBLISHED']),
+      // One poller per account (Kay i holds kIds[i] in the 9-cell, if any,
+      // and kIds[9 + i] in the 10-cell).
+      ...kAccounts.map((k, i) => waitForCardStates(
+        k.accessToken, i < 9 ? [kIds[i], kIds[9 + i]] : [kIds[9 + i]], ['PUBLISHED'])),
       ...fillerCardIds.map((id, i) =>
         waitForCardState(fillers[i].accessToken, id, ['PUBLISHED'])),
     ];
