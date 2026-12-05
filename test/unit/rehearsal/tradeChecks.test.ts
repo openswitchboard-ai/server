@@ -188,9 +188,10 @@ describe('T.items_off_lists', () => {
     const c = checkItemsOffLists({ trade: trade(), items, after: [row('c1', 1, 'PUBLISHED'), row('c2', 1, 'WITHDRAWN', 'traded')], had: { c1: 2, c2: 1 }, lastItems: false, pairing: open, pairingListed: true });
     expect(c.verdict).toBe('pass');
   });
-  it('last items: a pairing still open fails', () => {
+  it('last items: a pairing still open is printed, not judged (it stays open by design while maybes remain)', () => {
     const c = checkItemsOffLists({ trade: trade(), items, after: [row('c1', 1, 'WITHDRAWN', 'traded'), row('c2', 1, 'WITHDRAWN', 'traded')], had: { c1: 1, c2: 1 }, lastItems: true, pairing: open, pairingListed: true });
-    expect(c.verdict).toBe('fail');
+    expect(c.verdict).toBe('pass');
+    expect(c.evidence).toMatch(/still listed/);
   });
   it('last items: archived and unlisted passes', () => {
     const c = checkItemsOffLists({ trade: trade(), items, after: [row('c1', 1, 'WITHDRAWN', 'traded'), row('c2', 1, 'WITHDRAWN', 'traded')], had: { c1: 1, c2: 1 }, lastItems: true, pairing: { ...open, state: 'archived' }, pairingListed: false });

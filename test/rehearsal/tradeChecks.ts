@@ -396,7 +396,7 @@ export function checkItemsOffLists(f: {
 }): Check {
   const id = 'T.items_off_lists';
   const says = f.lastItems
-    ? 'what went came off both lists, every one of it, and with nothing left between them the pairing is gone from their entries.'
+    ? 'what went came off both lists, every one of it. (The pairing may stay open by design while possible matches remain between the two, so where it stands is printed, not judged: code owner, 5 December 2026.)'
     : 'what went came off both lists, and what was left stayed up, so the pairing carries on.';
   const t = f.trade;
   if (!t || t.state !== 'accepted') return fail(id, says, `no accepted trade (${t?.state ?? 'none'})`);
@@ -421,10 +421,7 @@ export function checkItemsOffLists(f: {
   const p = f.pairing;
   const listed = f.pairingListed === undefined ? 'read_pairings not asked' : f.pairingListed ? 'still listed' : 'not listed';
   parts.push(`pairing ${p ? `${p.state}${p.endedVia ? ` (${p.endedVia})` : ''}` : 'none'}, ${listed}`);
-  if (f.lastItems) {
-    if (p && p.state === 'open') faults.push('the pairing is still open with nothing left between them');
-    if (f.pairingListed) faults.push("the proposer's read_pairings still lists it");
-  } else {
+  if (!f.lastItems) {
     if (!p || p.state !== 'open') faults.push(`the pairing ended (${p?.state ?? 'none'}) although things were left both ways`);
     if (f.pairingListed === false) faults.push("the proposer's read_pairings no longer lists it");
   }
