@@ -444,50 +444,55 @@ const things = (n: number) => (n === 1 ? '1 thing' : `${n} things`);
 export async function tradeSendLink(cfg: Config, accountId: string, tradeId: string): Promise<HumanLink> {
   const trades = await import('./trades.js');
   const t = await trades.assertSendable(accountId, tradeId);
-  const { mine, theirs, items } = await trades.tradeCounts(t.id, accountId);
+  const { mine, theirs, items, cash, cashKey } = await trades.tradeCounts(t.id, accountId);
   const { token, id } = await createApprovalLink({
     accountId,
     action: 'trade-send',
     refId: t.id,
     counterpartyAccount: t.recipient_account,
-    payload: { items: trades.tradeItemsKey(items) },
+    payload: { items: trades.tradeItemsKey(items), ...(cashKey ? { cash: cashKey } : {}) },
   });
   const page = url(cfg, token);
+  // Money one way, where there is any, said on the side that pays it.
+  const ours = `${things(mine)} of yours${trades.cashLinkPhrase(cash, 'you')}`;
+  const theirSide = `${things(theirs)} of theirs${trades.cashLinkPhrase(cash, 'them')}`;
   return {
     say: saySentence(
-      `whether to send your trade, ${things(mine)} of yours for ${things(theirs)} of theirs, and nothing goes until you press it, which takes your passkey or PIN`,
+      `whether to send your trade, ${ours} for ${theirSide}, and nothing goes until you press it, which takes your passkey or PIN`,
       page,
     ),
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
     what_it_does:
-      'Opens one page listing what goes each way, with how many, and the note if there is one. They press Send this trade and it goes to the other side, replacing any trade open between the two of them. Nothing is agreed until the other human accepts it on their own page; if they do, what your human gives comes off their list, and the page says so. Once they press it, your next check_in shows the result.',
+      'Opens one page listing what goes each way, with how many, any money and which way it goes, and the note if there is one. They press Send this trade and it goes to the other side, replacing any trade open between the two of them. Nothing is agreed until the other human accepts it on their own page; if they do, what your human gives comes off their list, and the page says so. Once they press it, your next check_in shows the result.',
   };
 }
 
 export async function tradeAcceptLink(cfg: Config, accountId: string, tradeId: string): Promise<HumanLink> {
   const trades = await import('./trades.js');
   const { t } = await trades.assertAcceptable(accountId, tradeId);
-  const { mine, theirs, items } = await trades.tradeCounts(t.id, accountId);
+  const { mine, theirs, items, cash, cashKey } = await trades.tradeCounts(t.id, accountId);
   const { token, id } = await createApprovalLink({
     accountId,
     action: 'trade-accept',
     refId: t.id,
     counterpartyAccount: t.proposer_account,
-    payload: { items: trades.tradeItemsKey(items) },
+    payload: { items: trades.tradeItemsKey(items), ...(cashKey ? { cash: cashKey } : {}) },
   });
   const page = url(cfg, token);
+  const theirSide = `${things(theirs)} of theirs${trades.cashLinkPhrase(cash, 'them')}`;
+  const ours = `${things(mine)} of yours${trades.cashLinkPhrase(cash, 'you')}`;
   return {
     say: saySentence(
-      `whether to accept their trade, ${things(theirs)} of theirs for ${things(mine)} of yours, and saying yes takes your passkey or PIN. It also lists what comes off your list if you accept`,
+      `whether to accept their trade, ${theirSide} for ${ours}, and saying yes takes your passkey or PIN. It also lists what comes off your list if you accept`,
       page,
     ),
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
     what_it_does:
-      'Opens one page with what goes each way, their note marked as theirs, the lines confirmed in writing between the two of them, and what comes off your human’s list. They press Accept this trade and it is agreed, and that takes their passkey or PIN; anything the other side asked them to confirm in writing is confirmed by the same press. Once they press it, both of them are emailed the record and your next check_in shows the result.',
+      'Opens one page with what goes each way, any money and which way it goes, their note marked as theirs, the lines confirmed in writing between the two of them, and what comes off your human’s list. They press Accept this trade and it is agreed, and that takes their passkey or PIN; anything the other side asked them to confirm in writing is confirmed by the same press. Once they press it, both of them are emailed the record and your next check_in shows the result.',
   };
 }
 

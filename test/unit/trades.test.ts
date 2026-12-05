@@ -150,6 +150,7 @@ interface World {
   items: any[];
   lines: any[];
   offersThisHour: number;
+  probingFlags: string[];
 }
 let world: World;
 const sql_log: string[] = [];
@@ -206,6 +207,7 @@ function freshWorld(): World {
     items: [],
     lines: [],
     offersThisHour: 0,
+    probingFlags: [],
   };
   for (const [id, deal] of [
     [L.anaTrade, 'sale_or_trade'],
@@ -329,7 +331,7 @@ async function run(sql: string, params: any[] = []): Promise<{ rows: any[]; rowC
     }
     return res([...sums].map(([card_id, units]) => ({ card_id, units })));
   }
-  if (s.startsWith("SELECT id, note FROM trade_proposals WHERE pairing_id = $1 AND proposer_account = $2 AND state = 'awaiting-send'")) {
+  if (s.startsWith("SELECT id, note, cash_amount, cash_ccy, cash_from FROM trade_proposals WHERE pairing_id = $1 AND proposer_account = $2 AND state = 'awaiting-send'")) {
     return res(
       world.proposals
         .filter((p) => p.pairing_id === params[0] && p.proposer_account === params[1] && p.state === 'awaiting-send' && new Date(p.expiry) > new Date())
@@ -350,8 +352,26 @@ async function run(sql: string, params: any[] = []): Promise<{ rows: any[]; rowC
     const hourAgo = Date.now() - 3_600_000;
     return res([{ n: world.proposals.filter((p) => p.proposer_account === params[0] && p.created_at.getTime() > hourAgo).length }]);
   }
+  if (s.startsWith('SELECT cash_amount, cash_from FROM trade_proposals WHERE pairing_id = $1 AND proposer_account = $2 AND cash_amount IS NOT NULL')) {
+    return res(
+      world.proposals
+        .filter((p) => p.pairing_id === params[0] && p.proposer_account === params[1] && p.cash_amount !== null && p.state !== 'withdrawn')
+        .sort((a, b) => a.created_at - b.created_at),
+    );
+  }
+  if (s.startsWith('UPDATE reputation SET probing_flags = probing_flags + 1')) {
+    world.probingFlags.push(params[0]);
+    return res([]);
+  }
   if (s.startsWith('INSERT INTO trade_proposals')) {
-    const [pairing, proposer, recipient, note, expiry, cap] = params;
+    const [pairing, proposer, recipient, note, expiry, cap, cashAmount, cashCcy, cashFrom] = params;
+    // The checks of migrations 075 and 080, as Postgres holds them.
+    if ((cashAmount === null) !== (cashCcy === null) || (cashAmount === null) !== (cashFrom === null)) {
+      throw new Error('new row violates check constraint "trade_proposals_cash_together"');
+    }
+    if (cashAmount !== null && (!(cashAmount > 0) || !/^[A-Z]{3}$/.test(cashCcy) || (cashFrom !== proposer && cashFrom !== recipient))) {
+      throw new Error('new row violates check constraint "trade_proposals_cash_sane"');
+    }
     const dayAgo = Date.now() - 86_400_000;
     const n = world.proposals.filter((p) => p.pairing_id === pairing && p.proposer_account === proposer && p.created_at.getTime() > dayAgo).length;
     if (n >= cap) return res([]);
@@ -366,7 +386,9 @@ async function run(sql: string, params: any[] = []): Promise<{ rows: any[]; rowC
       expiry: new Date(expiry),
       created_at: new Date(Date.now() + pid),
       updated_at: new Date(),
-      cash_amount: null,
+      cash_amount: cashAmount === null || cashAmount === undefined ? null : String(cashAmount),
+      cash_ccy: cashCcy ?? null,
+      cash_from: cashFrom ?? null,
     };
     world.proposals.push(row);
     return res([{ id: row.id }]);
@@ -568,7 +590,11 @@ describe('the shape of a call', () => {
   it('the tool takes exactly that shape, and names nothing a client may not send', () => {
     expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers, quantity: 2 }], get: [{ item_id: C.tool }] })).toBeUndefined();
     expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [], get: [{ item_id: C.tool }] })).toBeDefined();
-    expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers }], get: [{ item_id: C.tool }], cash: 5 })).toMatch(/takes no 'cash'/);
+    expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers }], get: [{ item_id: C.tool }], cash: 5 })).toBeDefined();
+    expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers }], get: [{ item_id: C.tool }], cash: { amount: 20, ccy: 'AUD', from: 'you' } })).toBeUndefined();
+    expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers }], get: [{ item_id: C.tool }], cash: { amount: 20, ccy: 'AUD', from: 'me' } })).toBeDefined();
+    expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers }], get: [{ item_id: C.tool }], cash: { amount: 20, ccy: 'AUD', from: 'you', to: 'them' } })).toBeDefined();
+    expect(argumentComplaint('propose_trade', { pairing_id: P.ab, give: [{ item_id: C.levers }], get: [{ item_id: C.tool }], tip: 5 })).toMatch(/takes no 'tip'/);
     expect(argumentComplaint('answer_trade', { trade_id: 'x', action: 'decline' })).toMatch(/trade_id is not an id/);
     expect(argumentComplaint('answer_trade', { trade_id: uid('5d', 1), action: 'accept' })).toBeDefined();
     expect(argumentComplaint('answer_trade', { trade_id: uid('5d', 1), action: 'request_accept' })).toBeUndefined();
@@ -1141,12 +1167,18 @@ describe('the seams', () => {
     expect(trades.CLOSE_ON_PAIRING_END_SQL).toMatch(/state IN \('open', 'awaiting-send'\)/);
   });
 
-  it('no money in a trade: the database refuses it, and nothing writes it', () => {
+  it('money one way: the database holds it to the two people, more than nothing, and never edits it', () => {
     const sql = readFileSync(join(__dirname, '..', '..', 'migrations', '075_trade_proposals.sql'), 'utf8');
-    expect(sql).toMatch(/trade_proposals_no_cash_yet CHECK \(cash_amount IS NULL AND cash_ccy IS NULL AND cash_from IS NULL\)/);
     expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS trade_proposals_one_open_idx\s+ON trade_proposals \(pairing_id\) WHERE state = 'open'/);
     expect(sql).toMatch(/accepted_via = 'counter'/);
-    expect(src('domain/trades.ts')).not.toMatch(/cash_amount\s*=|SET cash_/);
+    expect(sql).toMatch(/trade_proposals_cash_together CHECK/);
+    const p3 = readFileSync(join(__dirname, '..', '..', 'migrations', '080_trade_cash_top_up.sql'), 'utf8');
+    expect(p3).toMatch(/DROP CONSTRAINT IF EXISTS trade_proposals_no_cash_yet/);
+    expect(p3).not.toMatch(/DROP CONSTRAINT IF EXISTS trade_proposals_cash_together/);
+    expect(p3).toMatch(/cash_amount > 0/);
+    expect(p3).toMatch(/cash_from = proposer_account OR cash_from = recipient_account/);
+    // Written once, at the draft, and never changed: a change is a new trade.
+    expect(src('domain/trades.ts')).not.toMatch(/SET[^`]*cash_/);
   });
 
   it('a sale or a trade that leaves fewer closes the trades that counted on more', () => {
@@ -1312,5 +1344,199 @@ describe('a figure’s page on one thing between two lists reads the lines betwe
     // Beppe has nothing waiting on him: his page says nothing of lines.
     const his = await sendNumberLink(cfg, BEPPE, M.tool, { amount: 5, ccy: 'AUD' });
     expect(his.say).not.toContain('confirm in writing');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// MONEY ONE WAY ON TOP (the trades design, P3; migration 080). The pure rules
+// for the money are in tradesCash.test.ts; this is the money through the
+// draft, the send, the accept, the pages and the entry, on the board above.
+describe('money one way on top of the things', () => {
+  const withCash = (amount: number, from: 'you' | 'them', extra: Record<string, unknown> = {}) => ({
+    cash: { amount, ccy: 'AUD', from },
+    ...extra,
+  });
+
+  it('holds the sum on the draft, from the side that pays, and says it on the page’s sentence', async () => {
+    const r = await propose(ANA, P.ab, [[C.levers, 2]], [[C.tool, 1]], withCash(20, 'you'));
+    const p = world.proposals.find((x) => x.id === r.trade_id);
+    expect(p).toMatchObject({ cash_amount: '20', cash_ccy: 'AUD', cash_from: ANA, state: 'awaiting-send' });
+    expect(r.cash).toEqual({
+      amount: 20,
+      ccy: 'AUD',
+      from: 'you',
+      note: { text: trades.cashSentence(20, 'AUD', true), provenance: 'switchboard-system' },
+    });
+    expect(r.say).toMatch(/whether to send your trade, 2 things of yours and \$20 AUD from you for 1 thing of theirs, and nothing goes/);
+    expect(links[0].payload).toEqual({ items: expect.any(String), cash: `20:AUD:${ANA}` });
+    // The other way: the other person pays.
+    const t = await propose(ANA, P.ab, [[C.tape, 1]], [[C.tyre, 1]], withCash(7.5, 'them'));
+    expect(world.proposals.find((x) => x.id === t.trade_id)).toMatchObject({ cash_amount: '7.5', cash_ccy: 'AUD', cash_from: BEPPE });
+    expect(t.cash).toMatchObject({ amount: 7.5, from: 'them' });
+    expect(t.say).toMatch(/1 thing of yours for 1 thing of theirs and \$7\.50 AUD from them/);
+  });
+
+  it('refuses money for things alone, pointing at the sale road, before anything is read or written', async () => {
+    for (const call of [
+      { give: [], get: [{ item_id: C.tool }] },
+      { give: [{ item_id: C.levers }], get: [] },
+      { get: [{ item_id: C.tool }] },
+      { give: [{ item_id: C.levers }] },
+    ]) {
+      const e = await refusedWith(
+        trades.proposeTrade(cfg, ANA, { pairing_id: P.ab, ...call, cash: { amount: 20, ccy: 'AUD', from: 'you' } }),
+        trades.TRADE_CASH_ONLY_WORDS,
+      );
+      expect(e.payload.code).toBe('NOT_UNLOCKED_YET');
+    }
+    // With no money, an empty side is the ordinary shape refusal.
+    await refusedWith(trades.proposeTrade(cfg, ANA, { pairing_id: P.ab, give: [], get: [{ item_id: C.tool }] }), trades.TRADE_ITEMS_WORDS);
+    expect(world.proposals).toHaveLength(0);
+    expect(links).toHaveLength(0);
+  });
+
+  it('holds the sum to the rules every figure keeps, in words', async () => {
+    await refusedWith(propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(0, 'you')), /needs to be more than nothing/);
+    await refusedWith(propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(-5, 'you')), /needs to be more than nothing/);
+    await refusedWith(propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20.005, 'you')), /no finer than cents/);
+    await refusedWith(propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(200_000_000, 'you')), /runs past what this switchboard carries/);
+    await refusedWith(
+      propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], { cash: { amount: 20, ccy: 'dollars', from: 'you' } }),
+      'The currency is a three-letter code, like AUD.',
+    );
+    await refusedWith(
+      propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], { cash: { amount: 20, ccy: 'AUD', from: 'me' } }),
+      trades.TRADE_CASH_SHAPE_WORDS,
+    );
+    expect(world.proposals).toHaveLength(0);
+  });
+
+  it('keeps refusing a sum in the note: money lives only in its own place', async () => {
+    const e = await refusedWith(
+      propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20, 'you', { note: 'and another $5 for postage' })),
+      trades.FIGURE_IN_TRADE_NOTE_WORDS,
+    );
+    expect(e.payload.code).toBe('CONSENT_REQUIRED');
+    expect(world.proposals).toHaveLength(0);
+  });
+
+  it('the same trade with the same sum finds its draft; a different sum is a new one', async () => {
+    const a = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20, 'you'));
+    const b = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20, 'you'));
+    expect(b.trade_id).toBe(a.trade_id);
+    expect(b.cash).toMatchObject({ amount: 20, from: 'you' });
+    const c = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20, 'them'));
+    expect(c.trade_id).not.toBe(a.trade_id);
+    const d = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]]);
+    expect(d.trade_id).not.toBe(a.trade_id);
+    expect(world.proposals).toHaveLength(3);
+  });
+
+  it('counts against the same caps as any trade', async () => {
+    await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(10, 'you'));
+    await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(11, 'you'));
+    await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]]);
+    await refusedWith(propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(12, 'you')), trades.TRADES_PER_DAY_WORDS);
+    world = freshWorld();
+    world.offersThisHour = 20;
+    await refusedWith(propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(10, 'you')), /Offers are paced/);
+  });
+
+  it('flags a walk in one side’s sums once, as a figure’s walk is flagged, and the trade stands', async () => {
+    for (const n of [10, 20, 30]) await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(n, 'you'));
+    expect(world.probingFlags).toEqual([ANA]);
+    expect(world.proposals).toHaveLength(3);
+    // Asking for less each time is the same walk from the other end.
+    world = freshWorld();
+    for (const n of [30, 20, 10]) await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(n, 'them'));
+    expect(world.probingFlags).toEqual([ANA]);
+    // No walk: nothing flagged. Trades with no money do not count.
+    world = freshWorld();
+    await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(30, 'you'));
+    await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]]);
+    await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20, 'you'));
+    expect(world.probingFlags).toEqual([]);
+  });
+
+  it('accepted: the record says the sum, who pays whom, and that the two pay each other', async () => {
+    const r = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(20, 'you', { note: 'both in good order' }));
+    await trades.sendTradeByHuman(r.trade_id, ANA, 'counter', cfg);
+    const sent = world.proposals.find((x) => x.id === r.trade_id);
+    const out = await trades.acceptTradeByHuman(r.trade_id, BEPPE, 'counter', cfg);
+    expect(out.receipt.block.split('\n')).toEqual([
+      expect.stringMatching(/^Trade agreed: \d+ \w+ \d{4}, \d\d:\d\d UTC$/),
+      'From the person who proposed it: brake lever set, quantity 1. As they posted it: Used.',
+      'From the person who accepted it: chain tool, quantity 1.',
+      'Money: the person who proposed it pays the person who accepted it $20 AUD.',
+      receipt.TRADE_RECEIPT_PAID_BETWEEN,
+      'Note the person who proposed it sent with the trade: "both in good order"',
+      'Proposed by one of the two, and accepted by the other, each with their own press.',
+      receipt.TRADE_RECEIPT_POSTAGE,
+    ]);
+    expect(out.receipt.block).not.toContain(receipt.TRADE_RECEIPT_NO_MONEY);
+    // The terms Ana pressed Send on carried the money, and are the middle of the record.
+    const terms = receipt.tradeTermsFrom({
+      fromProposer: [{ thing: 'brake lever set', details: 'Used.', quantity: 1 }],
+      fromAccepter: [{ thing: 'chain tool', quantity: 1 }],
+      cash: { amount: 20, ccy: 'AUD', paidBy: 'proposer' },
+      note: 'both in good order',
+    });
+    expect(sent.terms_sha256).toBe(terms.sha256);
+    expect(out.receipt.block).toContain(terms.block);
+    expect(receipts.map((x) => x.accountId).sort()).toEqual([ANA, BEPPE]);
+    expect(receipts.every((x) => x.block === out.receipt.block)).toBe(true);
+    // The entry after, from both sides, says the two pay each other.
+    for (const who of [ANA, BEPPE]) {
+      expect((await trades.tradeForEntry(world.pairings[0], who, true)).lead).toBe(
+        `${trades.LAST_TRADE_ACCEPTED_SENTENCE} ${trades.LAST_TRADE_CASH_SENTENCE}`,
+      );
+    }
+  });
+
+  it('the other side paying reads that way round on the record', async () => {
+    const r = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], withCash(15, 'them'));
+    await trades.sendTradeByHuman(r.trade_id, ANA, 'counter', cfg);
+    const out = await trades.acceptTradeByHuman(r.trade_id, BEPPE, 'counter', cfg);
+    expect(out.receipt.block).toContain('Money: the person who accepted it pays the person who proposed it $15 AUD.');
+  });
+
+  it('read_pairings, the entry and answer_trade carry the sum from each reader’s side', async () => {
+    const r = await propose(ANA, P.ab, [[C.levers, 2]], [[C.tool, 1]], withCash(20, 'you'));
+    const draft = await trades.tradeForEntry(world.pairings[0], ANA, true);
+    expect((draft.fields.trade as any).cash).toMatchObject({ amount: 20, ccy: 'AUD', from: 'you' });
+    await trades.sendTradeByHuman(r.trade_id, ANA, 'counter', cfg);
+    const theirs = await trades.tradeForEntry(world.pairings[0], BEPPE, true);
+    const t = theirs.fields.trade as any;
+    expect(t.you_get).toHaveLength(1);
+    expect(t.cash).toEqual({
+      amount: 20,
+      ccy: 'AUD',
+      from: 'them',
+      note: { text: trades.cashSentence(20, 'AUD', false), provenance: 'switchboard-system' },
+    });
+    expect(t.cash.note.text).toBe(`On top of the things, they pay you $20 AUD. ${trades.LAST_TRADE_CASH_SENTENCE}`);
+    const page = await trades.answerTrade(cfg, BEPPE, r.trade_id, 'request_accept');
+    expect(page.cash).toMatchObject({ amount: 20, from: 'them' });
+    expect(page.say).toMatch(/whether to accept their trade, 2 things of theirs and \$20 AUD from them for 1 thing of yours/);
+    expect(links.at(-1).payload).toEqual({ items: expect.any(String), cash: `20:AUD:${ANA}` });
+    // A trade with no money carries no cash at all.
+    world = freshWorld();
+    const plain = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]]);
+    expect(plain.cash).toBeUndefined();
+    expect(((await trades.tradeForEntry(world.pairings[0], ANA, true)).fields.trade as any).cash).toBeUndefined();
+  });
+
+  it('both pages show the sum, which way it goes and that the two pay each other, before the press', async () => {
+    const r = await propose(ANA, P.ab, [[C.levers, 2]], [[C.tyre, 3]], withCash(20, 'you'));
+    const send: any = await trades.tradePageView(ANA, r.trade_id, 'send');
+    expect(send.sections[2]).toEqual({ heading: trades.TRADE_MONEY_HEADING, rows: ['You pay $20 AUD to them.', trades.TRADE_CASH_PAGE_LINE] });
+    await trades.sendTradeByHuman(r.trade_id, ANA, 'counter', cfg);
+    const accept: any = await trades.tradePageView(BEPPE, r.trade_id, 'accept');
+    expect(accept.sections).toEqual([
+      { heading: trades.TRADE_YOU_GIVE_HEADING, rows: ['tyre lever, quantity 3.'] },
+      { heading: trades.TRADE_YOU_GET_HEADING, rows: ['“brake lever set”, quantity 2. Used.'] },
+      { heading: trades.TRADE_MONEY_HEADING, rows: ['They pay you $20 AUD.', trades.TRADE_CASH_PAGE_LINE] },
+      { heading: trades.TRADE_COMES_OFF_HEADING, rows: ['tyre lever: 3 of it, the last of it, so it comes off your list.'] },
+    ]);
   });
 });

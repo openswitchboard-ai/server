@@ -341,8 +341,15 @@ export async function buildReceipt(
 // lines confirmed between the two of them, each saying which way it went;
 // and names only where both have already pressed the names step. Nobody is a
 // buyer or a seller in a trade, so the two people are named by what they did:
-// the person who proposed it, and the person who accepted it. No money is
-// part of a trade in this version, and the record says so.
+// the person who proposed it, and the person who accepted it.
+//
+// MONEY ONE WAY (the trades design, P3; migration 080). A trade may carry one
+// sum of money on top of its things, paid by one of the two to the other. The
+// record says how much, in what currency and who pays whom, and that the two
+// of them pay each other: the switchboard holds none of it, and there is no
+// settle step for it. A trade with no money says so instead, in the line it
+// has always carried, so a record made before P3 reads and fingerprints the
+// same as it did.
 // ---------------------------------------------------------------------------
 
 /** One thing in a trade, as its giver posted it. */
@@ -356,11 +363,20 @@ export interface TradeItemFact {
 
 export type TradeRole = 'proposer' | 'accepter';
 
+/** Money one way on a trade: how much, in what currency, and who pays it. */
+export interface TradeCashFact {
+  amount: number;
+  ccy: string;
+  paidBy: TradeRole;
+}
+
 export interface TradeReceiptFacts {
   /** When the accept was pressed. */
   at: Date;
   fromProposer: TradeItemFact[];
   fromAccepter: TradeItemFact[];
+  /** Money one way on top of the things, where the proposer's human gave a figure. */
+  cash?: TradeCashFact;
   /** The proposer's own words that went with the trade. */
   note?: string;
   /** Lines confirmed between the two, in the order asked. */
@@ -379,6 +395,15 @@ export const TRADE_RECEIPT_POSTAGE =
 
 /** The line that says no money is part of it. */
 export const TRADE_RECEIPT_NO_MONEY = 'No money is part of this trade.';
+
+/** The line beside the money on a trade: the two pay each other, and the switchboard holds none of it. */
+export const TRADE_RECEIPT_PAID_BETWEEN =
+  'Paying it is for the two of them to arrange between themselves, and the switchboard holds no money.';
+
+/** The money line of a trade's record. Pure. */
+export function tradeCashLine(cash: TradeCashFact): string {
+  return `Money: ${roleWords(cash.paidBy)} pays ${roleWords(otherRole(cash.paidBy))} ${offerAmountInWords(cash.amount, cash.ccy)}.`;
+}
 
 function itemLine(role: TradeRole, item: TradeItemFact): string {
   const q = Number.isInteger(item.quantity) && item.quantity >= 1 ? item.quantity : 1;
@@ -410,22 +435,27 @@ export function tradeReceiptBlock(f: TradeReceiptFacts): string {
 }
 
 /**
- * THE TERMS: what goes each way, that no money is part of it, and the note.
- * Exactly what the proposer pressed Send on, and the middle of the record.
- * Pure.
+ * THE TERMS: what goes each way, the money and who pays it (or that no money
+ * is part of it), and the note. Exactly what the proposer pressed Send on,
+ * and the middle of the record. Pure.
  */
-export function tradeTermsLines(f: Pick<TradeReceiptFacts, 'fromProposer' | 'fromAccepter' | 'note'>): string[] {
+export function tradeTermsLines(f: Pick<TradeReceiptFacts, 'fromProposer' | 'fromAccepter' | 'note' | 'cash'>): string[] {
   const lines: string[] = [];
   for (const item of f.fromProposer) lines.push(itemLine('proposer', item));
   for (const item of f.fromAccepter) lines.push(itemLine('accepter', item));
-  lines.push(TRADE_RECEIPT_NO_MONEY);
+  if (f.cash) {
+    lines.push(tradeCashLine(f.cash));
+    lines.push(TRADE_RECEIPT_PAID_BETWEEN);
+  } else {
+    lines.push(TRADE_RECEIPT_NO_MONEY);
+  }
   const note = oneLine(f.note);
   if (note) lines.push(`Note ${roleWords('proposer')} sent with the trade: "${note}"`);
   return lines;
 }
 
 /** The terms in canonical form, and their fingerprint. Pure. */
-export function tradeTermsFrom(f: Pick<TradeReceiptFacts, 'fromProposer' | 'fromAccepter' | 'note'>): Receipt {
+export function tradeTermsFrom(f: Pick<TradeReceiptFacts, 'fromProposer' | 'fromAccepter' | 'note' | 'cash'>): Receipt {
   const block = canonicalReceipt(tradeTermsLines(f).join('\n'));
   return { block, sha256: receiptFingerprint(block) };
 }

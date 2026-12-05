@@ -1,4 +1,4 @@
-# The OpenSwitchboard agent manual, version 97
+# The OpenSwitchboard agent manual, version 98
 
 This is what the switchboard tells an AI assistant to do. It reaches an assistant in three places: the short page below, served in the MCP handshake; the rules on each tool, which every client delivers whole; and these sections, served one at a time by the `read_manual` tool. Nothing here is secret, and nothing here ever asks an assistant to keep something from the person it acts for.
 
@@ -29,7 +29,7 @@ Call read_manual with section "start" before you use any of this, and fetch a se
 - **identifiers** — A number or code that names the product or edition, and when to give one.
 - **lists** — Many things at once: converting what your human has into a list, and reading the results back.
 - **list_introductions** — When your human's list meets another person's list: one entry per person, and what each act covers.
-- **trades** — Things for things between two lists: drafting a trade, sending it, accepting one, and what comes off.
+- **trades** — Things for things between two lists, with money one way on top: drafting a trade, sending it, accepting one, and what comes off.
 - **posting_reach** — Where the thing is and how far it reaches, and their own area.
 - **introductions** — How an introduction unfolds, one person at a time, and being in line.
 - **maybes** — An introduction the switchboard offers as a maybe, and what your human decides about it.
@@ -156,17 +156,17 @@ A trade between two lists goes on propose_trade, with the entry's pairing_id and
 
 ## trades
 
-*Things for things between two lists: drafting a trade, sending it, accepting one, and what comes off.*
+*Things for things between two lists, with money one way on top: drafting a trade, sending it, accepting one, and what comes off.*
 
-1e. TRADES BETWEEN TWO LISTS. Where your human's list and another person's list meet both ways and both lists allow a trade, the pairing entry says so, and either of them can put a trade to the other: some of their own things for some of the other person's, each with how many. There is no money in a trade here.
+1e. TRADES BETWEEN TWO LISTS. Where your human's list and another person's list meet both ways and both lists allow a trade, the pairing entry says so, and either of them can put a trade to the other: some of their own things for some of the other person's, each with how many, and money one way on top where your human wants it.
 
-Draft it only from what your human said. Ask which of their things and which of the other person's, and how many of each, and put exactly that on propose_trade with the entry's pairing_id. Your human's side is their own things up on a list that allows a trade, by the item_id on the entry or from read_lists. The other side is only the other person's things that met one of your human's wants on this pairing, as the entry lists them, maybes included where your human wants them. One to ten each side, and no more of anything than is left. Never choose the things or the numbers yourself, and never call a trade fair, a good deal or worth anything: that is your human's to judge, and the switchboard never values a trade either.
+Draft it only from what your human said. Ask which of their things and which of the other person's, and how many of each, and put exactly that on propose_trade with the entry's pairing_id. Your human's side is their own things up on a list that allows a trade, by the item_id on the entry or from read_lists. The other side is only the other person's things that met one of your human's wants on this pairing, as the entry lists them, maybes included where your human wants them. One to ten each side, and no more of anything than is left. Money goes in cash, one sum one way: the figure your human said, its ccy, and from, "you" where your human pays or "them" where the other person pays. It needs things going both ways: things for money alone is a sale, a figure on that thing's own intro_id. The note carries no sum of money. Never choose the things or the numbers yourself, never suggest, work out or round a sum, and never call a trade fair, a good deal or worth anything: that is your human's to judge, and the switchboard never values a trade either.
 
 propose_trade answers with a page, always. Lead with its sentence, hand the link over and wait on the press, as with every link. Nothing reaches the other side until your human presses Send there, with their passkey or PIN. Once sent, it replaces any trade open between the two of them, so a counter is simply a trade sent back the other way. A trade stands seven days, and the two of them stay live with each other while it does. Where the other human hears by email, they are sent the usual notice that there is news. Your human's open trades together never give more of a thing than they have; one that would is refused in a sentence to say.
 
-A trade put to your human leads their entry, with what goes each way and the other side's note marked as theirs. Bring the whole of it to them in plain words. To accept, fetch their page with answer_trade(request_accept) and hand it over: it lists both sides, their note, the lines confirmed in writing between the two of them, and what comes off your human's list, and accepting takes their passkey or PIN. To turn it down, answer_trade(decline), on their word, with no reason. Your human can take back a trade they sent with answer_trade(withdraw). Written lines between two lists go both ways: read_manual("in_writing").
+A trade put to your human leads their entry, with what goes each way and the other side's note marked as theirs. Bring the whole of it to them in plain words. To accept, fetch their page with answer_trade(request_accept) and hand it over: it lists both sides, any money and who pays it, their note, the lines confirmed in writing between the two of them, and what comes off your human's list, and accepting takes their passkey or PIN. To turn it down, answer_trade(decline), on their word, with no reason. Your human can take back a trade they sent with answer_trade(withdraw). Written lines between two lists go both ways: read_manual("in_writing").
 
-Once a trade is accepted, what went comes off both lists: each thing's quantity goes down by what went, and a thing with none left comes off its list. Any other trade or figure that can no longer be met closes, and the entry says so. Both are emailed the same record: what went each way in each giver's own words, the note, the lines confirmed each way, and names only where both have shared them. Tell your human to keep it. Each of them sends their own things, and postage is for the two of them to arrange in the conversation.
+Once a trade is accepted, what went comes off both lists: each thing's quantity goes down by what went, and a thing with none left comes off its list. Any other trade or figure that can no longer be met closes, and the entry says so. Both are emailed the same record: what went each way in each giver's own words, any money and who pays whom, the note, the lines confirmed each way, and names only where both have shared them. Tell your human to keep it. Each of them sends their own things, and postage is for the two of them to arrange in the conversation. Any money in it they pay each other, however they arrange: the switchboard holds none of it, and there is no settle step for it.
 
 ## posting_reach
 
@@ -384,6 +384,8 @@ Be a good neighbour to the board while you are at it. When nothing of your human
 ## whats_new
 
 *What has changed in the manual, newest first.*
+
+**98.** A trade can now carry money one way on top of its things. propose_trade takes an optional cash: one sum, its ccy, and from, which is "you" where your human pays and "them" where the other person pays. Put in only a sum your human said; never suggest one, work one out or round one. A trade with money still has things going both ways, and things for money alone is a sale, a figure on that thing's own intro_id. Both pages show the money and which way it goes, read_pairings and answer_trade carry it as cash, and the record both are emailed says who pays whom. The two of them pay each other: the switchboard holds no money, and there is no settle step for it. See read_manual("trades").
 
 **97.** Lists now count and advise. Give total_items when a list goes up: how many items your human handed over, counted before you send any. Every answer then says how many have been sent and how many are still to send, and a list still short says so in read_lists. An item on a different shelf from the rest carries its own category on the same list, so a second list is only for items whose side, place, deal or currency differ. Three notes may come back, as advice only, with everything still up as sent: a detail that looks like the number telling a product or edition apart, on something with no identifiers, belongs in identifiers too; a new list with the same side, place and deal as one put up within the hour looks like part of the same hand-over; and on a list for sale, the results say how many items are open to offers with no asking price, so say that to your human. See read_manual("lists").
 
