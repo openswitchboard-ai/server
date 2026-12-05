@@ -1037,6 +1037,18 @@ export const SUPERSEDE_SQL = `UPDATE trade_proposals
         WHERE pairing_id = $2 AND state = 'open' AND id <> $1
         RETURNING id`;
 
+/**
+ * THE PROPOSER'S OTHER DRAFTS GO QUIETLY WHEN ONE IS SENT (rehearsal, 5
+ * December 2026). An assistant that drafts a trade and drafts it again with a
+ * change leaves the first unsent; it is only ever the proposer's, and once
+ * another is sent it can never be the one they meant. Superseded, it is never
+ * the last trade and never closed later for its things having gone.
+ */
+export const RETIRE_DRAFTS_SQL = `UPDATE trade_proposals
+          SET state = 'superseded', updated_at = now()
+        WHERE pairing_id = $2 AND proposer_account = $3 AND state = 'awaiting-send' AND id <> $1
+        RETURNING id`;
+
 export const OPEN_SQL = `UPDATE trade_proposals
         SET state = 'open', sent_at = now(), sent_via = $2, terms_sha256 = $3, supersedes = $4, updated_at = now()
       WHERE id = $1 AND state = 'awaiting-send'
@@ -1127,6 +1139,7 @@ export async function sendTradeByHuman(
     const supersedes = old.rows[0]?.id ? String(old.rows[0].id) : null;
     const sent = await client.query(OPEN_SQL, [t.id, recordedVia, terms.sha256, supersedes]);
     if (!sent.rows[0]) throw new OsbError('NOT_UNLOCKED_YET', { human_action: TRADE_NO_LONGER_OPEN_WORDS });
+    await client.query(RETIRE_DRAFTS_SQL, [t.id, p.id, humanAccountId]);
     return { superseded: sent.rows[0].supersedes ? String(sent.rows[0].supersedes) : undefined };
   });
   // The lines the page listed, confirmed by the same press, after the send.

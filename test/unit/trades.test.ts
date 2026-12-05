@@ -406,6 +406,18 @@ async function run(sql: string, params: any[] = []): Promise<{ rows: any[]; rowC
       { n: world.proposals.filter((p) => p.proposer_account === params[0] && p.state === 'open' && !params[1].includes(p.id)).length },
     ]);
   }
+  if (s.startsWith("UPDATE trade_proposals SET state = 'superseded', updated_at = now() WHERE pairing_id = $2 AND proposer_account = $3 AND state = 'awaiting-send'")) {
+    const [id, pairing, proposer] = params;
+    const moved: any[] = [];
+    for (const p of world.proposals) {
+      if (p.pairing_id === pairing && p.proposer_account === proposer && p.state === 'awaiting-send' && p.id !== id) {
+        p.state = 'superseded';
+        p.updated_at = new Date();
+        moved.push({ id: p.id });
+      }
+    }
+    return res(moved);
+  }
   if (s.startsWith("UPDATE trade_proposals SET state = CASE WHEN expiry <= now() THEN 'expired' ELSE 'superseded' END")) {
     const [id, pairing] = params;
     const moved: any[] = [];
@@ -1131,9 +1143,12 @@ describe('what each assistant and each page sees', () => {
     const live = await propose(ANA, P.ab, [[C.levers, 2]], [[C.tool, 1]], { note: 'second go' });
     await trades.sendTradeByHuman(live.trade_id, ANA, 'counter', cfg);
     await trades.acceptTradeByHuman(live.trade_id, BEPPE, 'counter', cfg);
-    // The first draft is closed a moment after, for its things having gone.
+    // Sending the second retired the first quietly.
     const d = world.proposals.find((x) => x.id === dead.trade_id);
-    if (d.state === 'awaiting-send') Object.assign(d, { state: 'closed', closed_because: 'taken_down' });
+    expect(d.state).toBe('superseded');
+    // And even a dead draft closed a moment after the acceptance (as on the
+    // rehearsal's dev rows, before this) is never the last trade.
+    Object.assign(d, { state: 'closed', closed_because: 'taken_down' });
     d.updated_at = Date.now() + 60_000;
     for (const who of [ANA, BEPPE]) {
       const e = await trades.tradeForEntry(world.pairings[0], who, true);
