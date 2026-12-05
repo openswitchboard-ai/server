@@ -4,13 +4,13 @@
  * Only a flag keeps its words, sealed, and opens a safety review.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as db from '../../src/db.js';
 import { runIntake, READ_AFTER_REFUSAL } from '../../src/intake/pipe.js';
 import { SAFETY_REVIEW_REASON, UNREADABLE_DETAIL } from '../../src/intake/checks/messageSafety.js';
 import { entryParams, flaggedAfterRefusal } from '../../src/safety/ledger.js';
+import { generateSafetyKeypair, publicKeyFromPem } from '../../src/safety/keys.js';
 import type { Check, CheckResult, IntakeItem, Verdict } from '../../src/intake/types.js';
 
 afterEach(() => vi.restoreAllMocks());
@@ -92,7 +92,7 @@ describe('L10: the grooming check reads a refused message', () => {
   });
 
   it('the ledger seals the words of a flagged refusal, and keeps nothing of any other', () => {
-    const { publicKey } = generateKeyPairSync('x25519');
+    const publicKey = publicKeyFromPem(generateSafetyKeypair().publicPem);
     const refusedOnly: Verdict = {
       outcome: 'refuse',
       reason_code: 'contact-in-words',

@@ -14,10 +14,9 @@
  *     item into a log line.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as db from '../../../src/db.js';
-import { generateSafetyKeypair, open, privateKeyFromRaw } from '../../../src/safety/keys.js';
+import { generateSafetyKeypair, open, privateKeyFromRaw, publicKeyFromPem } from '../../../src/safety/keys.js';
 import {
   INSERT_SQL,
   LEDGER_WINDOW_DAYS,
@@ -40,7 +39,7 @@ import type { Config } from '../../../src/config.js';
 import type { Check, IntakeItem, Verdict } from '../../../src/intake/types.js';
 
 const KEYS = generateSafetyKeypair();
-const PUB = createPublicKey(KEYS.publicPem);
+const PUB = publicKeyFromPem(KEYS.publicPem);
 const PRIV = privateKeyFromRaw(KEYS.privateRaw);
 
 const ACCOUNT = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
@@ -119,7 +118,7 @@ describe('what a passed item leaves behind', () => {
     const params = entryParams(PUB, item(), verdict());
     const [wrapped, body, nonce] = [params[9] as Buffer, params[10] as Buffer, params[11] as Buffer];
     expect(wrapped).toBeInstanceOf(Buffer);
-    expect(wrapped.length).toBe(92); // ephemeral public, nonce, key, tag
+    expect(wrapped.length).toBe(1181); // v2 tag, ephemeral public, ML-KEM ciphertext, nonce, key, tag
     expect(body.toString('binary')).not.toContain('Arundel');
 
     const plain = JSON.parse(
@@ -343,8 +342,10 @@ describe('thirty days, and the freeze that outlasts them', () => {
 // ---------------------------------------------------------------------------
 describe('the server cannot read what it wrote', () => {
   it('holds a public key and has no way to open an entry', () => {
-    expect(PUB.type).toBe('public');
-    expect(PUB.asymmetricKeyType).toBe('x25519');
+    expect(PUB.x25519.type).toBe('public');
+    expect(PUB.x25519.asymmetricKeyType).toBe('x25519');
+    expect(PUB.mlkem?.type).toBe('public');
+    expect(PUB.mlkem?.asymmetricKeyType).toBe('ml-kem-768');
     // Stated mechanically: nothing in the module that the service runs opens
     // anything. The only decrypt in the repository is the export ceremony,
     // which takes two share files.
