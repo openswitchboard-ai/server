@@ -29,7 +29,7 @@ import {
   LEGACY_COUNTER_URL,
   SCHEMA_VERSION,
   TestActor,
-  bootstrapActor,
+  bootstrapActor as bootstrapActorRaw,
   counterFetch,
   createAgentKey,
   dbExec,
@@ -41,6 +41,7 @@ import {
   minimalWant,
   poll,
   pressNamesLink,
+  retireAccountCards,
   revokeAgentKey,
   sendOp,
   sha256hex,
@@ -50,6 +51,19 @@ import {
 
 const RUN = process.env.RUN_INTEGRATION === '1';
 const d = RUN ? describe : describe.skip;
+
+// Every account this file makes, so the run takes its own postings down at the
+// end. A live posting left behind holds up the rehearsal rig, which runs only
+// on a board with nothing it did not make (5 December 2026).
+const madeAccounts: string[] = [];
+const bootstrapActor = async (...args: Parameters<typeof bootstrapActorRaw>): Promise<TestActor> => {
+  const actor = await bootstrapActorRaw(...args);
+  madeAccounts.push(actor.accountId);
+  return actor;
+};
+afterAll(async () => {
+  await retireAccountCards(madeAccounts, 'gates teardown');
+});
 /** The legacy-hostname redirect is only testable where a legacy hostname exists. */
 const legacyHostIt = LEGACY_COUNTER_URL ? it : it.skip;
 
