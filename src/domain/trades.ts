@@ -158,7 +158,7 @@ export const OPEN_TRADES_FULL_WORDS =
   'Your human has ten trades out and waiting on answers. One of them has to be answered, run out or be taken back before another goes.';
 
 export const FIGURE_IN_TRADE_NOTE_WORDS =
-  'This one has not gone. Money on a trade goes in its own place beside the things, where your human sees it before they send; a sum in the note is checked by nothing. Send it again with no number in the note.';
+  'This one has not gone. Money on a trade goes in its own place beside the things, where your human sees it before they send. Send it again with the number taken out of the note.';
 
 /** Money with nothing going one way: that is a sale, and a sale has its own road. */
 export const TRADE_CASH_ONLY_WORDS =
