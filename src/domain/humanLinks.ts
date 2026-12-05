@@ -23,7 +23,7 @@ import { getPool } from '../db.js';
 import { OsbError } from '../protocol.js';
 import { getHearsVia } from './accounts.js';
 import { readLaneFacts, sayFor } from './lanes.js';
-import { assertNotSwap, getMatch, ownCardId, sideOf, type MatchRow } from './matches.js';
+import { assertNotSwap, getMatch, inLineSentence, ownCardId, sideOf, type MatchRow } from './matches.js';
 import { categoryPhrase, ownThingPhrase } from './matchRules.js';
 import { validateMandate, validateOfferNote, type Mandate } from './negotiation.js';
 import { APPROVAL_LINK_TTL_MINUTES, createApprovalLink, signLink } from '../counter/links.js';
@@ -163,6 +163,15 @@ export async function sendNumberLink(
   // No page for a figure on a swap (domain/swaps.ts): the refusal says why,
   // and no link is minted that could only ever be refused when pressed.
   assertNotSwap(m);
+  // Nor on one that has ended, or one still in line (review M5, 4 December
+  // 2026): the figure behind the page would be refused (domain/offers.ts).
+  if (m.state !== 'open') throw new OsbError('NOT_UNLOCKED_YET');
+  if (m.live === false) {
+    const facts = await readLaneFacts(accountId);
+    throw new OsbError('NOT_UNLOCKED_YET', {
+      human_action: inLineSentence(facts.arrangement, facts.hearsVia),
+    });
+  }
   const amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     throw Object.assign(new Error('a number to send is more than nothing'), { validation: true });
@@ -435,50 +444,55 @@ const things = (n: number) => (n === 1 ? '1 thing' : `${n} things`);
 export async function tradeSendLink(cfg: Config, accountId: string, tradeId: string): Promise<HumanLink> {
   const trades = await import('./trades.js');
   const t = await trades.assertSendable(accountId, tradeId);
-  const { mine, theirs, items } = await trades.tradeCounts(t.id, accountId);
+  const { mine, theirs, items, cash, cashKey } = await trades.tradeCounts(t.id, accountId);
   const { token, id } = await createApprovalLink({
     accountId,
     action: 'trade-send',
     refId: t.id,
     counterpartyAccount: t.recipient_account,
-    payload: { items: trades.tradeItemsKey(items) },
+    payload: { items: trades.tradeItemsKey(items), ...(cashKey ? { cash: cashKey } : {}) },
   });
   const page = url(cfg, token);
+  // Money one way, where there is any, said on the side that pays it.
+  const ours = `${things(mine)} of yours${trades.cashLinkPhrase(cash, 'you')}`;
+  const theirSide = `${things(theirs)} of theirs${trades.cashLinkPhrase(cash, 'them')}`;
   return {
     say: saySentence(
-      `whether to send your trade, ${things(mine)} of yours for ${things(theirs)} of theirs, and nothing goes until you press it, which takes your passkey or PIN`,
+      `whether to send your trade, ${ours} for ${theirSide}, and nothing goes until you press it, which takes your passkey or PIN`,
       page,
     ),
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
     what_it_does:
-      'Opens one page listing what goes each way, with how many, and the note if there is one. They press Send this trade and it goes to the other side, replacing any trade open between the two of them. Nothing is agreed until the other human accepts it on their own page; if they do, what your human gives comes off their list, and the page says so. Once they press it, your next check_in shows the result.',
+      'Opens one page listing what goes each way, with how many, any money and which way it goes, and the note if there is one. They press Send this trade and it goes to the other side, replacing any trade open between the two of them. Nothing is agreed until the other human accepts it on their own page; if they do, what your human gives comes off their list, and the page says so. Once they press it, your next check_in shows the result.',
   };
 }
 
 export async function tradeAcceptLink(cfg: Config, accountId: string, tradeId: string): Promise<HumanLink> {
   const trades = await import('./trades.js');
   const { t } = await trades.assertAcceptable(accountId, tradeId);
-  const { mine, theirs, items } = await trades.tradeCounts(t.id, accountId);
+  const { mine, theirs, items, cash, cashKey } = await trades.tradeCounts(t.id, accountId);
   const { token, id } = await createApprovalLink({
     accountId,
     action: 'trade-accept',
     refId: t.id,
     counterpartyAccount: t.proposer_account,
-    payload: { items: trades.tradeItemsKey(items) },
+    payload: { items: trades.tradeItemsKey(items), ...(cashKey ? { cash: cashKey } : {}) },
   });
   const page = url(cfg, token);
+  const theirSide = `${things(theirs)} of theirs${trades.cashLinkPhrase(cash, 'them')}`;
+  const ours = `${things(mine)} of yours${trades.cashLinkPhrase(cash, 'you')}`;
   return {
     say: saySentence(
-      `whether to accept their trade, ${things(theirs)} of theirs for ${things(mine)} of yours, and saying yes takes your passkey or PIN. It also lists what comes off your list if you accept`,
+      `whether to accept their trade, ${theirSide} for ${ours}, and saying yes takes your passkey or PIN. It also lists what comes off your list if you accept`,
       page,
     ),
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
     what_it_does:
-      'Opens one page with what goes each way, their note marked as theirs, the lines confirmed in writing between the two of them, and what comes off your human’s list. They press Accept this trade and it is agreed, and that takes their passkey or PIN; anything the other side asked them to confirm in writing is confirmed by the same press. Once they press it, both of them are emailed the record and your next check_in shows the result.',
+      'Opens one page with what goes each way, any money and which way it goes, their note marked as theirs, the lines confirmed in writing between the two of them, and what comes off your human’s list. They press Accept this trade and it is agreed, and that takes their passkey or PIN; anything the other side asked them to confirm in writing is confirmed by the same press. Once they press it, both of them are emailed the record and your next check_in shows the result.',
   };
 }
 
@@ -856,6 +870,12 @@ export interface PressAnswer {
   /** Present only when the link ran out before anyone pressed it. */
   expired?: true;
   /**
+   * Present only when the page was pressed but what it asked for did not go
+   * through (a photo turned back, an introduction that ended mid-press): the
+   * link is used up and nothing changed (review M15).
+   */
+  spent?: true;
+  /**
    * The very page this wait is about, on every answer where there is still
    * something for a human to press. It rides along so that an agent which
    * waited before it handed anything over still ends the turn holding the
@@ -947,6 +967,11 @@ export const PRESS_SENTENCES = {
   // human "the link's here" after the fifteen minutes were up. The sentence
   // says the old one will not open, so nobody is sent back to it.
   expired: 'That link has run out and will not open now. I will get you a fresh one.',
+  // PRESSED, BUT IT DID NOT GO THROUGH (review M15, 4 December 2026). The page
+  // used the link and then turned the press back: a photo refused, an
+  // introduction that ended while the page was open. Nothing was ever written
+  // for the wait to find, so it said "nothing yet" for as long as it was asked.
+  spent: 'That page was pressed, but it did not go through, so nothing changed. I will get you a fresh one.',
 } as const;
 
 /**
@@ -962,6 +987,8 @@ export const PRESS_SENTENCES = {
  * reading at that moment, is worth more than another line of manual.
  */
 export const PRESS_WHAT_TO_DO = {
+  spent:
+    'That page was pressed but what it asked for did not go through, and it cannot be pressed again. Ask your human what the page said to them, then fetch a fresh link with the same call that gave you this one and wait on the new press.',
   showFirst:
     'This page was made moments ago. Your reply to your human must contain the web address above, on its own line, with what the page asks. Say that now, and only then call wait_for_press again.',
   // PASTE THE ADDRESS, said in those words because "put the page in front of
@@ -1102,6 +1129,9 @@ async function shelfPicked(accountId: string, attempt: string): Promise<string |
  * gone through, so the two are a moment apart and a press that failed never
  * writes one at all. The loop keeps looking, and the cap is the backstop.
  */
+/** How long after a link is used without a decision before the wait calls it spent (review M15). */
+export const PRESS_SPENT_AFTER_MS = 60_000;
+
 export async function waitForPress(
   cfg: Config,
   accountId: string,
@@ -1175,6 +1205,25 @@ export async function waitForPress(
         pressed: true,
         decision: row.decision,
         note: pressNote(said),
+      };
+    }
+    // Used, and a minute on still no decision: the press was turned back on
+    // the page after the link was spent. The page burns the link first and
+    // writes the decision once the thing has gone through, so a short gap is
+    // normal and only a long one means it never will (review M15).
+    if (
+      row.used_at &&
+      row.decision !== 'approved' &&
+      row.decision !== 'declined' &&
+      Date.now() - new Date(row.used_at).getTime() > PRESS_SPENT_AFTER_MS
+    ) {
+      const again = fetchAgainFor(row);
+      return {
+        pressed: true,
+        spent: true,
+        what_to_do: PRESS_WHAT_TO_DO.spent,
+        ...(again ? { fetch_again: again } : {}),
+        note: pressNote(PRESS_SENTENCES.spent),
       };
     }
     if (!row.used_at && new Date(row.expires_at).getTime() <= Date.now()) {

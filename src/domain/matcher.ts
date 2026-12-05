@@ -328,6 +328,7 @@ function candidateWhere(
        AND c.embedding IS NOT NULL
        AND c.account_id <> $2::uuid
        AND a.status = 'active'
+       AND a.suspended_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM match_mutes mm
                        WHERE (mm.account_id = c.account_id AND mm.muted_account = $2::uuid)
                           OR (mm.account_id = $2::uuid AND mm.muted_account = c.account_id))
@@ -989,6 +990,10 @@ export async function runMatchingForCard(
           // A fact about the pair for the judge's own arithmetic (jevJudge.ts
           // identifierSettles). Nothing about the identifier is sent to Jev.
           ...(p.sharedIdentifier ? { sharedIdentifier: true } : {}),
+          // What the person ruled out, and their raised bar, hold under Jev
+          // as they hold under the rules (review M9).
+          ...(p.judged.parts.words.negated ? { capAtPossible: true } : {}),
+          bump: Math.max(Number(p.want.threshold_bump ?? 0), Number(p.have.threshold_bump ?? 0)),
         }))
     : [];
   const verdicts = await judgeWithJev(judgeRequests, log);
@@ -1085,10 +1090,23 @@ export async function runMatchingForCard(
       // stage 2 with both interest columns true: the posting IS the
       // statement of interest, so an introduction is born with both sides
       // keen and the details open to both (see createMatch in matches.ts).
+      // BOTH POSTINGS ARE STILL UP, AND BOTH PEOPLE STILL IN GOOD STANDING, AT
+      // THE MOMENT OF THE INSERT (review M18a, 4 December 2026). The judge can
+      // take a couple of seconds, and in that time a posting can come down or
+      // an account be suspended (suspendAccount sets suspended_at first and
+      // withdraws postings one by one after). So the insert reads both again
+      // in the same statement, and makes nothing if either has gone.
       const insertSql = `INSERT INTO matches (card_want, card_have, account_want, account_have, score, category,
                               kind, limits_overlap, clears_ask_25,
                               stage, interest_want, interest_have, certainty, swap, judged_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$9,$7,$8,2,true,true,$10,$11,$12)
+         SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::real, $6::text, $9::text, $7::boolean, $8::boolean,
+                2, true, true, $10::text, $11::boolean, $12::text
+          WHERE EXISTS (SELECT 1 FROM cards c JOIN accounts a ON a.id = c.account_id
+                         WHERE c.id = $1::uuid AND c.lifecycle_state = 'PUBLISHED' AND c.expires_at > now()
+                           AND a.status = 'active' AND a.suspended_at IS NULL)
+            AND EXISTS (SELECT 1 FROM cards c JOIN accounts a ON a.id = c.account_id
+                         WHERE c.id = $2::uuid AND c.lifecycle_state = 'PUBLISHED' AND c.expires_at > now()
+                           AND a.status = 'active' AND a.suspended_at IS NULL)
          ON CONFLICT (card_want, card_have) DO NOTHING
          RETURNING id`;
       const insertParams = [

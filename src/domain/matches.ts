@@ -1562,6 +1562,17 @@ export async function getStagePayload(
   }
   // A POSSIBLE one says so on every step it is asked about, beside the
   // payload: the payloads themselves are closed documents.
+  // AN INTRODUCTION STILL IN LINE SHOWS NO DETAILS AND NO NAMES (review M5,
+  // 4 December 2026). It is a row waiting its turn: the human's own page
+  // already answers it as not found, and the details and names steps now
+  // give the one sentence the sweep gives, as a figure on it does
+  // (domain/offers.ts).
+  if ((stage === 2 || stage === 3) && m.state === 'open' && m.live === false) {
+    const facts = await readLaneFacts(accountId);
+    throw new OsbError('NOT_UNLOCKED_YET', {
+      human_action: inLineSentence(facts.arrangement, facts.hearsVia),
+    });
+  }
   const maybe = possibleNote(m);
   const withMaybe = <T extends object>(p: T) => (maybe ? { ...p, possible_note: maybe } : p);
   switch (stage) {

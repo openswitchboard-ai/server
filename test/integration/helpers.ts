@@ -242,6 +242,19 @@ export async function completeOnboarding(
   if (['/hello', '/secure', '/pin', '/consent', '/login'].includes(next)) {
     throw new Error(`onboarding did not stick: the account still owes ${next}`);
   }
+  // An account opened through the ops queue never saw the consent page, so it
+  // is asked to agree to the terms next (counter/terms.ts), like any account
+  // on an older version. Answered here so every suite comes past that door.
+  if (next === '/terms-update') await acceptTermsUpdate(jar);
+}
+
+/** Tick the terms on /terms-update, the way an existing account does. */
+export async function acceptTermsUpdate(jar: Jar): Promise<void> {
+  const res = await counterFetch(jar, '/terms-update', form({ terms: 'yes' }));
+  if (res.status !== 303) throw new Error(`terms update failed: ${res.status}`);
+  if ((res.headers.get('location') ?? '') === '/terms-update') {
+    throw new Error('the terms did not stick: the account is still asked');
+  }
 }
 
 /**
@@ -441,7 +454,7 @@ export async function registerActor(): Promise<TestActor> {
   const pin = TEST_PIN;
   const setPin = await counterFetch(jar, '/pin/set', form({ pin, pin2: pin }));
   if (setPin.status !== 303) throw new Error(`pin set failed: ${setPin.status}`);
-  const consent = await counterFetch(jar, '/consent', form({ adult: 'yes', consent: 'yes' }));
+  const consent = await counterFetch(jar, '/consent', form({ adult: 'yes', consent: 'yes', terms: 'yes' }));
   if (consent.status !== 303) throw new Error(`consent failed: ${consent.status}`);
 
   const accountId = (
@@ -616,10 +629,12 @@ export async function oauthFlow(jar: Jar): Promise<string> {
   // 4. The counter authorize page (signed-in session) + approval post.
   const page = await counterFetch(jar, counterUrl);
   if (page.status !== 200) throw new Error(`counter authorize page: ${page.status} -> ${page.headers.get('location')}`);
+  // The press carries the fingerprint of the request the page showed.
+  const request = authorizeRequestField(await page.text());
   const approve = await counterFetch(jar, '/authorize', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ decision: 'approve' }).toString(),
+    body: new URLSearchParams({ decision: 'approve', request }).toString(),
   });
   // Approval is a plain redirect to the callback, loopback or https alike.
   if (approve.status !== 303) throw new Error(`counter approve failed: ${approve.status}`);
@@ -973,4 +988,11 @@ export async function waitForCardState(
 ): Promise<string> {
   const reached = await waitForCardStates(token, [intentId], want, timeoutMs);
   return reached[intentId];
+}
+
+/** The hidden `request` fingerprint off an authorize page; the press must carry it. */
+export function authorizeRequestField(html: string): string {
+  const m = /name="request" value="([0-9a-f]{64})"/.exec(html);
+  if (!m) throw new Error('authorize page carries no request fingerprint');
+  return m[1];
 }

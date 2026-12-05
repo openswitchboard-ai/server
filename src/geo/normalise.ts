@@ -241,6 +241,9 @@ function placeFromText(text: string): Place {
  * stored only when it is not the default, so a card written before reach
  * existed and a card that means the same thing look the same in the database.
  */
+/** The most precise cell the switchboard keeps for a bare geohash (review L11). */
+export const GEOHASH_KEPT_CHARS = 4;
+
 export function normaliseGeo(geo: any): NormalisedGeo {
   const place: string | undefined =
     typeof geo?.place === 'string' && geo.place.trim() ? geo.place.trim() : undefined;
@@ -293,11 +296,16 @@ export function normaliseGeo(geo: any): NormalisedGeo {
 
   // A canonical cell: decode it to the centre of the cell. A bare cell was
   // never a named place, so nothing here knows which country it is in.
+  // KEPT TO FOUR CHARACTERS, as a named place's cell is (review L11,
+  // 4 December 2026). A nine-character cell is about five metres across: a
+  // bare cell sent that precise was stored, and could be shown, to about
+  // where somebody lives. Four is a cell some tens of kilometres across.
   if (isGeohash(bucket!)) {
-    const c = decodeGeohash(bucket!);
+    const cell = bucket!.slice(0, GEOHASH_KEPT_CHARS);
+    const c = decodeGeohash(cell);
     const radius = clampRadius(geo.radius_km, Math.round(c.cellKm));
     return {
-      geo: { bucket: bucket!, radius_km: radius, ...reachField },
+      geo: { bucket: cell, radius_km: radius, ...reachField },
       lat: c.lat,
       lon: c.lon,
       radius_km: radius,

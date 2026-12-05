@@ -34,7 +34,7 @@
 import { SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { sesv2 } from '../aws.js';
 import { getPool } from '../db.js';
-import { emailHash, getHearsVia } from '../domain/accounts.js';
+import { emailHash, emailLimitHash, getHearsVia } from '../domain/accounts.js';
 import { assertEmailCopyClean, assertNoticeClean } from './lint.js';
 import { signEmailToken } from './tokens.js';
 import {
@@ -313,10 +313,20 @@ export async function sendEmail(cfg: Config, input: SendEmailInput): Promise<Sen
   //
   // Re-verification is the one send that still goes: it is the only way back,
   // and the whole point of a bounce suppression is to stop everything else.
+  //
+  // The row is found under either spelling: the exact address (rows written
+  // before December 2026) or the inbox (review M7). A complaint row stops bulk
+  // mail only, the same as a complaint on an account: one spam click must not
+  // cut somebody off from the notice that their PIN changed (review M8).
+  // Re-verifying lifts a bounce row and turning email back on lifts a
+  // complaint row (domain/counterOps.ts).
   if (input.template !== 'verification') {
     const sup = await getPool().query(
-      `SELECT reason FROM email_suppressions WHERE email_hash = $1`,
-      [emailHash(input.to)],
+      `SELECT reason FROM email_suppressions
+        WHERE email_hash = ANY($1::text[])
+          AND (reason <> 'complaint' OR $2::boolean)
+        LIMIT 1`,
+      [[emailHash(input.to), emailLimitHash(input.to)], input.kind === 'bulk'],
     );
     if (sup.rows[0]) {
       const won = await recordSend(

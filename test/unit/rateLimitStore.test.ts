@@ -265,6 +265,7 @@ describe('the limiters themselves', () => {
       'assistant-disconnect': [20, 3_600_000],
       'pin-attempt': [10, 60_000],
       'anonymous-session': [10, 60_000],
+      'code-check': [30, 900_000],
     });
     expect(src).toMatch(/ACCOUNTLESS_VERIFICATIONS_PER_HOUR,\s+60 \* 60 \* 1000,\s+'accountless-verification'/);
   });

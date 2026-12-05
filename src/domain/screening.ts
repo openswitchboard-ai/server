@@ -179,8 +179,11 @@ export function collectFreeText(
       if (typeof phrase === 'string' && phrase.trim()) out.push(promptSafePair(field, phrase.trim()));
     }
   }
+  // Every detail is read, whatever its value (review M4, 4 December 2026): a
+  // detail set to true or a number still carries its NAME, and a name is words.
   for (const [k, v] of Object.entries(card.attributes ?? {})) {
     if (typeof v === 'string') out.push(promptSafePair(k, v));
+    else if (v !== null && v !== undefined) out.push(promptSafePair(k, typeof v === 'object' ? JSON.stringify(v) : String(v)));
   }
   // AND ITS IDENTIFIERS (migration 067). The door already turned back the
   // shapes a pattern can see (domain/identifiers.ts); this is the check that

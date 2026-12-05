@@ -3,7 +3,9 @@
  *
  * Everything that passed intake is written here, encrypted to the safety
  * public key, and deleted after thirty days. Refused items leave the sender,
- * the door and the reason code, and nothing else.
+ * the door and the reason code, and nothing else, with one exception: a message
+ * refused for a figure or a contact detail that the grooming check then flagged
+ * keeps its words, sealed like any other (review L10, intake/pipe.ts).
  *
  * THREE RULES THIS FILE KEEPS.
  *
@@ -25,6 +27,7 @@ import { getPool } from '../db.js';
 import { publicKeyFromPem, seal } from './keys.js';
 import { noLedger, type CheckResult, type IntakeItem, type Ledger, type Verdict } from '../intake/types.js';
 import type { Config } from '../config.js';
+import { SAFETY_REVIEW_REASON } from '../intake/checks/messageSafety.js';
 
 /** Thirty days, as the doc says and the privacy page promises. */
 export const LEDGER_WINDOW_DAYS = 30;
@@ -66,6 +69,17 @@ export function reasonCodesOnly(checks: CheckResult[]): Array<Record<string, str
   }));
 }
 
+/** A message refused for a figure or a contact detail that the grooming check
+ *  then flagged (review L10, intake/pipe.ts READ_AFTER_REFUSAL). */
+export function flaggedAfterRefusal(verdict: Verdict): boolean {
+  return (
+    verdict.outcome === 'refuse' &&
+    verdict.checks.some(
+      (c) => c.name === 'messageSafety' && c.outcome === 'hold' && c.reason_code === SAFETY_REVIEW_REASON,
+    )
+  );
+}
+
 /** A uuid, or nothing. The columns are uuid and a door may hand over neither. */
 const uuidOrNull = (v: string | undefined): string | null =>
   v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) ? v : null;
@@ -81,7 +95,9 @@ export const INSERT_SQL = `INSERT INTO ledger_entries
  * be written without a database and without a key.
  *
  * A REFUSED item carries no body and no key: the three encryption columns go
- * in null and the table's own check constraint says the same thing again. A
+ * in null and the table's own check constraint says the same thing again. The
+ * one exception is a refusal the grooming check flagged afterwards (review L10;
+ * migration 079 says so in the constraint too). A
  * held item keeps its body — a hold is an item on its way to a human reviewer,
  * and a review with the words taken out is not a review.
  */
@@ -90,7 +106,7 @@ export function entryParams(
   item: IntakeItem,
   verdict: Verdict,
 ): unknown[] {
-  const keep = verdict.outcome !== 'refuse';
+  const keep = verdict.outcome !== 'refuse' || flaggedAfterRefusal(verdict);
   const sealed = keep ? seal(publicKey, bodyOf(item)) : undefined;
   return [
     randomUUID(),

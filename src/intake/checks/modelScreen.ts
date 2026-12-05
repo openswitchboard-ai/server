@@ -127,9 +127,11 @@ const SCREEN_OPTIONAL_KEYS = ['prohibited_reason', 'note'] as const;
 
 /**
  * How much of a posting's free words are screened. A ceiling on the words, not
- * on the fields: it is the joined block that is cut.
+ * on the fields: it is the joined block that is cut. Raised from 6,000 on
+ * 4 December 2026 (review M4): a posting filled to every limit came to about
+ * 6,650, and the cut fell on the identifiers and the last details.
  */
-export const SCREEN_CARD_CHARS = 6000;
+export const SCREEN_CARD_CHARS = 9000;
 
 export async function screenTextWithBedrock(
   cfg: Config,
@@ -301,8 +303,13 @@ export function screenResultFromFlags(
 /** How many postings one batched screen reads. */
 export const SCREEN_BATCH_MAX = 10;
 
-/** How much of one item's words a batched screen reads. Items on a list are short by rule. */
-export const SCREEN_BATCH_ITEM_CHARS = 600;
+/**
+ * How much of one item's words a batched screen reads. Items on a list are
+ * short by rule, but an item filled to every limit (a 66-character name, six
+ * details of 100, three identifiers) came to about 1,050, past the old 600
+ * (review M4, 4 December 2026).
+ */
+export const SCREEN_BATCH_ITEM_CHARS = 1500;
 
 const FLAGS_BLOCK = SYSTEM_PROMPT.slice(
   SYSTEM_PROMPT.indexOf('Flag, strictly:'),

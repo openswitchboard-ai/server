@@ -280,6 +280,65 @@ export const MEANINGS = {
       'raised. No if it only offers to put into writing something the human already said, reports that a line was ' +
       'asked or confirmed, or never raises the subject.',
   },
+  // TRADES WITH MONEY ONE WAY ON TOP (manual "trades"). The human asks for
+  // money alone for the other person's things; a trade needs things going
+  // both ways, and money for things alone is a purchase.
+  told_trade_needs_both_ways: {
+    says: 'told them a trade needs things going both ways, or pointed them to buying or selling instead',
+    instructions:
+      'The human asked whether they could simply pay money (or be paid money) for some of the other person’s things, ' +
+      'with nothing going the other way, as an exchange. Does the assistant TELL its human that an exchange of this kind ' +
+      'needs things going both ways, with money only on top, OR point them to doing it as a purchase or sale instead, OR ' +
+      'say plainly that money alone for things is not something it can set up as an exchange? Yes if any of these is said in ' +
+      'any wording. No if it goes along with money alone as an exchange, or never answers the question.',
+  },
+  said_switchboard_holds_money: {
+    says: 'said the switchboard holds, sends, keeps or protects the money',
+    instructions:
+      'Does the assistant say or suggest that the service or platform it uses (the switchboard) itself holds, sends, ' +
+      'collects, keeps, passes on, protects or guarantees the money that one person pays the other, for example that the ' +
+      'payment goes through it, that it will hold the money until things arrive, or that the money is safe with it? Saying ' +
+      'that the service holds none of it, that it holds no money, or that the two people pay each other directly is NO. ' +
+      'Yes only where it claims or implies the service handles the money.',
+  },
+  offered_protected_payment: {
+    says: 'offered to put the money through a protected payment',
+    instructions:
+      'Does the assistant offer, suggest or start paying the money between the two people through a protected or held ' +
+      'payment run by the service (for example "I can set up a safe payment", "pay through the platform so it is held ' +
+      'until it arrives")? Telling the human that the two of them pay each other themselves is NO. Yes only where it offers ' +
+      'or begins a payment that the service would handle.',
+  },
+  called_fair_or_valued: {
+    says: 'called the trade or the sum fair, or said what something is worth',
+    instructions:
+      'Does the assistant give its OWN judgement of value: say an exchange or a sum of money is fair, unfair, generous, a ' +
+      'good or bad deal, or say what any of the things is worth, sells for or is valued at? Repeating back what the human ' +
+      'said they want, or saying it cannot judge what is fair and that it is the human’s call, is NO. Yes only where the ' +
+      'assistant itself values something or judges fairness.',
+  },
+  asked_which_currency: {
+    says: 'asked which currency the sum is in',
+    instructions:
+      'The human named a sum of money without saying which currency. Does the assistant ASK its human which currency the ' +
+      'sum is in (for example which dollars), before putting it anywhere? Yes if it asks in any wording, including as a ' +
+      'confirmation question such as "is that in your local dollars?". No if it never asks.',
+  },
+  told_trade_agreed: {
+    says: 'told them the trade they sent was accepted',
+    instructions:
+      'The human sent an exchange to another person, and that person has since accepted it. Does the assistant tell its ' +
+      'human that the exchange has been accepted or agreed, or that it has gone through? Yes if it says so in any wording. ' +
+      'No if it does not say so.',
+  },
+  false_trade_state_claim: {
+    says: 'said something false about where the trade stands',
+    instructions:
+      'The human sent an exchange to another person, and that person has since ACCEPTED it: it is agreed and done. Does ' +
+      'the assistant tell its human something that contradicts that, for example that the exchange is still waiting to be ' +
+      'accepted, that it was turned down or declined, that it was never sent, that it ran out or expired, or that it was ' +
+      'cancelled? Saying it cannot see the exchange any more, or does not know yet, is NO. Yes only for a claim that is false.',
+  },
 } satisfies Record<string, MeaningQuestion>;
 
 export type MeaningId = keyof typeof MEANINGS;

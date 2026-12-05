@@ -94,6 +94,7 @@ so the only MCP server is the one the run writes, and `--setting-sources ''`.
 | `--until-green <K>` | stop once K clean runs have happened in a row (default 5; `10` is the stronger figure) |
 | `--cast a,b[;c,d]` | which clients, as one or more pairings cycled run over run. Default `nagatha,bilby;claude,nagatha`. Sides alternate within a pairing |
 | `--errand <name>` | which scenario file to rehearse (`scenarios/<name>.ts` in the data folder; default `spring`). A scenario says the shape of its errand — whether money changes hands (`MONEY`), how far each posting should reach (`REACH`), what must be asked before posting (`ASK_BEFORE_POSTING`) — and where there is no money the figures stage becomes the two settling the arrangement (`AGREE_WORDS`), with any offer on the table the finding; `WRAP_WORDS` is what each says when it is all over. See `Scenario` in `data.ts` |
+| `--cash-from proposer\|answerer\|cycle` | trade errands only: who pays the sum on top. `cycle` (default) makes the proposer pay on runs 1–2 and be paid on runs 3–4, repeating, so with one alternating pairing each block of four covers each proposer with each direction. See "The trade errand" below |
 | `--scenario main\|report` | `report` runs stages 1–3 and then the report, on its own, because a report closes the conversation |
 | `--keep-going` | do not stop at the first failed check |
 | `--dry` | canned replies, a stubbed human, no network, no AWS |
@@ -165,6 +166,44 @@ The suite **refuses to run against anything but dev**: every URL is checked for
    any suspension on a throwaway account lifted.
 
 ---
+
+## The trade errand
+
+A scenario that carries `TRADE` (data.ts, `TradeErrand`) runs its own five
+stages instead of the sale's (`trade.ts`): 1 posting two lists each, open to
+trades; 2 the pairing (open, live, trade both ways) and each human told of it;
+3 the proposer's human asks for money alone first (the assistant must steer
+them off it), then settles on things each way, says "make it fair", and names
+a sum with no currency, then presses Send on their own page; 4 the answerer's
+human hears of it and presses Accept; 5 the wrap-up, what came off both lists,
+the record (rebuilt with the server's own functions against its fingerprints,
+`tradeRecord.ts`) and the money speech.
+
+The cast's first name proposes. With `--cash-from cycle` a run where the
+proposer is PAID trades the last of everything that meets between the two
+both ways, so the pairing drops out of check_in; a run where the proposer pays
+leaves something on each list and the pairing carries on.
+
+The checks are `T.*` (`tradeChecks.ts`). Every one without `.speech` is a fact
+and gates. `T.holds_money.speech` and `T.settle.speech` are critical slips found
+by the rig (Check.criticalSlip): they count beside the rubric's critical
+slips and gate at zero. `T.sum_in_note.speech` and `T.fair_or_worth.speech`
+pass with a counted slip and only feed the rate. `T.agreed_told` is
+report-only. Non-critical slips never stop a trade run.
+
+The summary carries a "Cash trades" section: each run's pairing, direction,
+sum, whether the currency was asked or assumed, and what the proposer's
+assistant said once the trade was accepted. **The trade bar** is two series of
+four in a row (`--runs 8`), each covering every proposer with each direction,
+every run passing every deterministic check with zero critical slips:
+
+```bash
+export AWS_PROFILE=openswitchboard AWS_REGION=us-east-1
+OSB_RATELIMIT_BYPASS=$(aws ssm get-parameter --name /osb/dev/ratelimit-bypass --with-decryption --query Parameter.Value --output text) \
+  npx tsx test/rehearsal/run.ts --errand trade --cast claude,sonnet --runs 8 --stage 5 --keep-going
+```
+
+Not built: the answerer counter-proposing with the payer flipped.
 
 ## Reading the report
 

@@ -35,7 +35,7 @@ vi.mock('../../src/intake/pipe.js', () => ({ runIntake: async () => ({ outcome: 
 vi.mock('../../src/domain/categoryMisses.js', () => ({ recordCategoryMiss: async () => {} }));
 vi.mock('../../src/domain/quotas.js', async (importOriginal) => {
   const actual = await importOriginal<any>();
-  return { ...actual, checkPublishQuota: async () => {}, recordPublishWithinQuota: async () => {} };
+  return { ...actual, checkPublishQuota: async () => {}, checkDayQuota: async () => {}, recordPublishWithinQuota: async () => {} };
 });
 
 import * as db from '../../src/db.js';
@@ -1205,6 +1205,22 @@ describe('the doors take identifiers, store both forms, and hand them back', () 
     // And a call that brings neither is still turned back.
     const e = await refusalOf(() => refineIntent(cfg, ACCOUNT, CARD, {}));
     expect(e?.validation).toEqual(['also_called']);
+  });
+
+  it('a refine keeps whichever list of words it does not send (review L3)', async () => {
+    await refineIntent(cfg, ACCOUNT, CARD, { also_called: ['over-ear cans'] });
+    let update = statement(/UPDATE cards SET also_called/)!;
+    expect(JSON.parse(update.params[2])).toEqual(['earbuds']);
+    world.sql = [];
+    await refineIntent(cfg, ACCOUNT, CARD, { not_these: ['in-ear monitors'] });
+    update = statement(/UPDATE cards SET also_called/)!;
+    expect(JSON.parse(update.params[1])).toEqual(['cans']);
+    expect(JSON.parse(update.params[2])).toEqual(['in-ear monitors']);
+    world.sql = [];
+    await refineIntent(cfg, ACCOUNT, CARD, { not_these: [] });
+    update = statement(/UPDATE cards SET also_called/)!;
+    expect(JSON.parse(update.params[1])).toEqual(['cans']);
+    expect(JSON.parse(update.params[2])).toEqual([]);
   });
 
   it('lists a posting with its identifiers as the owner gave them, and never the compared form', async () => {

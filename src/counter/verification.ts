@@ -7,11 +7,11 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { DecryptCommand, EncryptCommand } from '@aws-sdk/client-kms';
 import { kms } from '../aws.js';
 import { getPool } from '../db.js';
-import { emailHash } from '../domain/accounts.js';
+import { emailHash, emailLimitHash } from '../domain/accounts.js';
 import type { Config } from '../config.js';
 
 export const VERIFICATION_TTL_MINUTES = 15;
-const MAX_CODE_ATTEMPTS = 5;
+export const MAX_CODE_ATTEMPTS = 5;
 
 const sha256hex = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -57,10 +57,10 @@ export async function createVerification(
   const linkToken = `osb_ev_${randomBytes(24).toString('base64url')}`;
   const enc = await kmsEncryptEmail(cfg, email);
   const r = await getPool().query(
-    `INSERT INTO email_verifications (email_hash, email_kms_enc, purpose, code_hash, link_token_hash, expires_at)
-     VALUES ($1,$2,$3,$4,$5, now() + make_interval(mins => ${VERIFICATION_TTL_MINUTES}))
+    `INSERT INTO email_verifications (email_hash, limit_hash, email_kms_enc, purpose, code_hash, link_token_hash, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6, now() + make_interval(mins => ${VERIFICATION_TTL_MINUTES}))
      RETURNING id`,
-    [emailHash(email), enc, purpose, '', sha256hex(linkToken)],
+    [emailHash(email), emailLimitHash(email), enc, purpose, '', sha256hex(linkToken)],
   );
   const id = r.rows[0].id as string;
   // Code hash is salted with the row id so equal codes hash differently.
@@ -89,14 +89,24 @@ export async function createVerification(
 export const VERIFICATIONS_PER_QUARTER_HOUR = 3;
 export const VERIFICATIONS_PER_DAY = 10;
 
+/**
+ * Every code sent to the same inbox, however the address was spelled (review
+ * M7, migration 078). Rows written before limit_hash existed are matched on
+ * their exact hash.
+ */
+const SAME_INBOX = '(limit_hash = $1 OR (limit_hash IS NULL AND email_hash = $2))';
+function sameInboxParams(email: string): [string, string] {
+  return [emailLimitHash(email), emailHash(email)];
+}
+
 export async function verificationRateLimited(email: string): Promise<boolean> {
   const r = await getPool().query(
     `SELECT
        count(*) FILTER (WHERE created_at > now() - interval '15 minutes')::int AS recent,
        count(*) FILTER (WHERE created_at > now() - interval '24 hours')::int AS day
      FROM email_verifications
-     WHERE email_hash = $1`,
-    [emailHash(email)],
+     WHERE ${SAME_INBOX}`,
+    sameInboxParams(email),
   );
   const row = r.rows[0] ?? { recent: 0, day: 0 };
   return row.recent >= VERIFICATIONS_PER_QUARTER_HOUR || row.day >= VERIFICATIONS_PER_DAY;
@@ -126,13 +136,13 @@ export async function unusedCodesHeld(email: string): Promise<boolean> {
   const r = await getPool().query(
     `SELECT count(*)::int AS n
        FROM email_verifications
-      WHERE email_hash = $1
+      WHERE ${SAME_INBOX}
         AND sent_at > now() - interval '7 days'
         AND NOT used
         AND created_at > COALESCE(
-              (SELECT max(created_at) FROM email_verifications WHERE email_hash = $1 AND used),
+              (SELECT max(created_at) FROM email_verifications WHERE ${SAME_INBOX} AND used),
               '-infinity'::timestamptz)`,
-    [emailHash(email)],
+    sameInboxParams(email),
   );
   return (r.rows[0]?.n ?? 0) >= UNUSED_CODES_HELD;
 }
@@ -161,24 +171,31 @@ export async function verifyByCode(
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verificationId)) {
     return { ok: false, reason: 'not-found' };
   }
-  const r = await getPool().query('SELECT * FROM email_verifications WHERE id = $1', [
-    verificationId,
-  ]);
-  const row: VerificationRow | undefined = r.rows[0];
-  if (!row) return { ok: false, reason: 'not-found' };
-  if (row.used) return { ok: false, reason: 'used' };
-  if (new Date(row.expires_at) < new Date()) return { ok: false, reason: 'expired' };
-  if (row.attempts >= MAX_CODE_ATTEMPTS) return { ok: false, reason: 'locked' };
+  // THE TRY IS COUNTED BEFORE THE CODE IS LOOKED AT (review M1, 4 December
+  // 2026), in the same statement that checks the count, so a burst of
+  // guesses sent at once cannot all read "four tries so far" and all be
+  // compared. A try that finds no row to count is answered with why.
+  const claimed = await getPool().query(
+    `UPDATE email_verifications SET attempts = attempts + 1
+      WHERE id = $1 AND NOT used AND expires_at >= now() AND attempts < $2
+      RETURNING *`,
+    [verificationId, MAX_CODE_ATTEMPTS],
+  );
+  const row: VerificationRow | undefined = claimed.rows[0];
+  if (!row) {
+    const r = await getPool().query('SELECT * FROM email_verifications WHERE id = $1', [
+      verificationId,
+    ]);
+    const seen: VerificationRow | undefined = r.rows[0];
+    if (!seen) return { ok: false, reason: 'not-found' };
+    if (seen.used) return { ok: false, reason: 'used' };
+    if (new Date(seen.expires_at) < new Date()) return { ok: false, reason: 'expired' };
+    return { ok: false, reason: 'locked' };
+  }
   const expected = Buffer.from(row.code_hash, 'utf8');
   const actual = Buffer.from(sha256hex(`${code.trim()}:${row.id}`), 'utf8');
   const match = expected.length === actual.length && timingSafeEqual(expected, actual);
-  if (!match) {
-    await getPool().query(
-      'UPDATE email_verifications SET attempts = attempts + 1 WHERE id = $1',
-      [verificationId],
-    );
-    return { ok: false, reason: 'bad-code' };
-  }
+  if (!match) return { ok: false, reason: 'bad-code' };
   const upd = await getPool().query(
     'UPDATE email_verifications SET used = true WHERE id = $1 AND NOT used RETURNING id',
     [verificationId],

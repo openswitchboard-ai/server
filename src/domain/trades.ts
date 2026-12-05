@@ -37,8 +37,16 @@
  *     any one account, and each counts against the hour a figure does;
  *   - a trade stands seven days at most.
  *
- * NO MONEY IN THIS VERSION (founder, 14 November 2026). The columns are there
- * and a check keeps them empty.
+ * MONEY ONE WAY ON TOP (the trades design, P3; migration 080). A trade may
+ * carry one sum of money, paid by one of the two people to the other, on top
+ * of things going both ways. The figure is the human's own: their assistant
+ * puts in what they said, and they see it on their own page before they press
+ * Send. Things for money alone is a sale, and goes as a figure on that thing
+ * (domain/offers.ts), so money needs things on both sides. A note still
+ * carries no sum: money lives in its own field. The proposer's sums on one
+ * pairing are watched for the walk a figure is watched for (isLadderPattern).
+ * The switchboard holds none of it: the two pay each other, and there is no
+ * settle step for a top-up.
  *
  * THE SWITCHBOARD NEVER VALUES A TRADE. Nothing here reads a price, ranks a
  * trade, calls one fair or says what anything is worth. Nothing here knows
@@ -51,13 +59,14 @@ import { getPool } from '../db.js';
 import { OsbError } from '../protocol.js';
 import type { Config } from '../config.js';
 import { writeConsentEvent } from '../crypto.js';
-import { validateOfferNote } from './negotiation.js';
+import { CCY_RE, CURRENCY_WORDS, money, validateOfferNote } from './negotiation.js';
 import { carriesMoneyFigure } from './moneyInWords.js';
+import { offerAmountInWords } from '../email/templates.js';
 import { runIntake } from '../intake/pipe.js';
 import { screenedContentOf } from './screenedContent.js';
 import { leftOf, takeDownNoneLeft, takeUnits } from './quantities.js';
 import { dealsAllow, seenBy, type PairingRow } from './pairings.js';
-import { KIND_MAX_CHARS, categoryPhrase } from './matchRules.js';
+import { KIND_MAX_CHARS, categoryPhrase, isLadderPattern } from './matchRules.js';
 import { promptSafe } from '../intake/promptText.js';
 import {
   LINES_BLOCKED_PAIRING_WORDS,
@@ -77,6 +86,7 @@ import {
   tradeReceiptFrom,
   tradeTermsFrom,
   type Receipt,
+  type TradeCashFact,
   type TradeItemFact,
   type TradeRole,
 } from './receipt.js';
@@ -148,7 +158,17 @@ export const OPEN_TRADES_FULL_WORDS =
   'Your human has ten trades out and waiting on answers. One of them has to be answered, run out or be taken back before another goes.';
 
 export const FIGURE_IN_TRADE_NOTE_WORDS =
-  'This one has not gone. There is no money in a trade here, so the note with it carries no sum of money. Send it again with the figure taken out of the note.';
+  'This one has not gone. Money on a trade goes in its own place beside the things, where your human sees it before they send. Send it again with the number taken out of the note.';
+
+/** Money with nothing going one way: that is a sale, and a sale has its own road. */
+export const TRADE_CASH_ONLY_WORDS =
+  'Money for things on their own is a sale. A trade has things going both ways, and money can go one way on top. To buy or sell one thing, put a figure on that thing’s own intro_id with respond(propose_offer), where the two lists allow a sale.';
+
+export const TRADE_CASH_SHAPE_WORDS =
+  'Money on a trade is one sum one way: amount, ccy as a three-letter code like AUD, and from, which is "you" where your human pays and "them" where the other person pays. Put in only a sum your human said, and send it again in that shape.';
+
+/** The label a sum on a trade is checked under (negotiation.ts money). */
+export const TRADE_CASH_LABEL = 'The money on a trade';
 
 export const TRADE_EXPIRY_WORDS =
   'A trade stands for up to seven days, from now. Give it a date inside that, or leave the expiry out for the full seven days.';
@@ -177,7 +197,7 @@ export const TRADE_WITHDRAWN_SENTENCE =
 
 /** On the pairing entry, said to the human. Replaces the "in conversation for now" sentence of P1. */
 export const TRADE_HOW_SENTENCE =
-  'You can put a trade to them: tell me which of your things and which of theirs, with how many of each, and you send it from your own page. Nothing is agreed until they accept it on theirs, and then what goes comes off both lists.';
+  'You can put a trade to them: tell me which of your things and which of theirs, with how many of each and any money one way on top, and you send it from your own page. Nothing is agreed until they accept it on theirs, and then what goes comes off both lists.';
 
 export const TRADE_FROM_THEM_SENTENCE =
   'They have put a trade to you, and what goes each way is beside this. It is yours to weigh up. Nothing is agreed until you accept it on your own page, and then what goes comes off both lists.';
@@ -198,11 +218,14 @@ export const TRADE_WHAT_TO_DO_DRAFT =
   'To fetch the page again, send the same trade with propose_trade. To drop it, answer_trade(withdraw). Say none of the ids aloud.';
 
 export const TRADE_WHAT_TO_DO_NONE =
-  'A trade goes on propose_trade with this entry’s pairing_id: give is your human’s own things (their item_id here, or from read_lists), get is their things on this entry, each with how many your human said. It answers with a page your human presses to send it. Written lines for a trade go on respond(ask_confirmation) with this entry’s intro_id, either way round. Say none of the ids aloud.';
+  'A trade goes on propose_trade with this entry’s pairing_id: give is your human’s own things (their item_id here, or from read_lists), get is their things on this entry, each with how many your human said, and cash only where your human named a sum of money one way on top. It answers with a page your human presses to send it. Written lines for a trade go on respond(ask_confirmation) with this entry’s intro_id, either way round. Say none of the ids aloud.';
 
 /** The last trade between them, when it has ended lately. */
 export const LAST_TRADE_ACCEPTED_SENTENCE =
   'The trade between you is agreed, and what went came off both lists. You both have the record by email. Each of you sends your own things, and postage is for the two of you to arrange in the conversation.';
+/** Said after the accepted sentence where the trade carried money. */
+export const LAST_TRADE_CASH_SENTENCE =
+  'The money in it is for the two of you to pay between yourselves, and the switchboard holds none of it.';
 export const LAST_TRADE_DECLINED_TO_PROPOSER =
   'They turned down the trade you put to them. Nothing came off either list, and either of you can put another.';
 export const LAST_TRADE_DECLINED_TO_RECIPIENT = 'You turned down their trade. Nothing came off either list.';
@@ -224,6 +247,9 @@ export const TRADE_COMES_OFF_HEADING = 'These come off your list';
 export const TRADE_COMES_OFF_IF_HEADING = 'If they accept, these come off your list';
 export const TRADE_POSTAGE_LINE =
   'Each of you sends your own things, and postage is for the two of you to arrange.';
+export const TRADE_MONEY_HEADING = 'Money';
+export const TRADE_CASH_PAGE_LINE =
+  'Paying it is for the two of you to arrange between yourselves, and the switchboard holds no money.';
 export const TRADE_SEND_AGREED_LINE =
   'Nothing is agreed until they accept it, and that takes their own press.';
 export const TRADE_ACCEPT_ELSEWHERE_LINE = 'To answer with a different trade or say no, tell your assistant.';
@@ -266,6 +292,73 @@ export function readTradeLines(raw: unknown): TradeLine[] {
     out.push({ item_id: id, quantity: q });
   }
   return out;
+}
+
+/** Money one way on a trade, as the call sent it: who pays is said from the proposer's side. */
+export interface TradeCash {
+  amount: number;
+  ccy: string;
+  /** 'you': the proposer's human pays. 'them': the other person pays. */
+  from: 'you' | 'them';
+}
+
+const cashShapeError = (words = TRADE_CASH_SHAPE_WORDS) => Object.assign(new Error(words), { validation: ['cash'] });
+
+/**
+ * The money on a trade as the call sent it, or undefined where none was sent.
+ * One sum one way: held to the rules every figure keeps (negotiation.ts
+ * money: more than nothing, inside what the switchboard carries, no finer than
+ * cents) and a three-letter currency. Throws a validation error in words. Pure.
+ */
+export function readTradeCash(raw: unknown): TradeCash | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw cashShapeError();
+  const r = raw as Record<string, unknown>;
+  for (const k of Object.keys(r)) if (!['amount', 'ccy', 'from'].includes(k)) throw cashShapeError();
+  if (r.from !== 'you' && r.from !== 'them') throw cashShapeError();
+  if (r.amount === undefined || r.amount === null || r.amount === '') throw cashShapeError();
+  const amount = money(TRADE_CASH_LABEL, r.amount);
+  if (!amount.ok) throw cashShapeError(amount.error);
+  const ccy = String(r.ccy ?? '').trim().toUpperCase();
+  if (!CCY_RE.test(ccy)) throw cashShapeError(CURRENCY_WORDS);
+  return { amount: amount.value, ccy, from: r.from };
+}
+
+/** Whether a call carried money with nothing going one way: a sale, refused in words. Pure. */
+export function isCashOnly(input: { give?: unknown; get?: unknown; cash?: unknown }): boolean {
+  if (input.cash === undefined || input.cash === null) return false;
+  const empty = (x: unknown) => x === undefined || x === null || (Array.isArray(x) && x.length === 0);
+  return empty(input.give) || empty(input.get);
+}
+
+/** Money as one reader sees it: who pays, from their side. Pure. */
+export function cashFor(
+  t: { cash_amount?: unknown; cash_ccy?: unknown; cash_from?: unknown },
+  readerId: string,
+): { amount: number; ccy: string; readerPays: boolean } | undefined {
+  if (t.cash_amount === null || t.cash_amount === undefined || !t.cash_ccy || !t.cash_from) return undefined;
+  const amount = Number(t.cash_amount);
+  if (!Number.isFinite(amount) || amount <= 0) return undefined;
+  return { amount, ccy: String(t.cash_ccy), readerPays: String(t.cash_from) === readerId };
+}
+
+/** The money on the record: who pays, by what they did. Pure. */
+export function cashForRecord(
+  t: { cash_amount?: unknown; cash_ccy?: unknown; cash_from?: unknown; proposer_account: string },
+): TradeCashFact | undefined {
+  const c = cashFor(t, t.proposer_account);
+  return c ? { amount: c.amount, ccy: c.ccy, paidBy: c.readerPays ? 'proposer' : 'accepter' } : undefined;
+}
+
+/** The page's line for the money, from the reader's side. Pure. */
+export function cashPageLine(amount: number, ccy: string, readerPays: boolean): string {
+  const said = offerAmountInWords(amount, ccy);
+  return readerPays ? `You pay ${said} to them.` : `They pay you ${said}.`;
+}
+
+/** The money as one reader's assistant is shown it, said to the human. Pure. */
+export function cashSentence(amount: number, ccy: string, readerPays: boolean): string {
+  return `On top of the things, ${readerPays ? `you pay them ${offerAmountInWords(amount, ccy)}` : `they pay you ${offerAmountInWords(amount, ccy)}`}. ${LAST_TRADE_CASH_SENTENCE}`;
 }
 
 /**
@@ -512,11 +605,32 @@ async function detailsSentence(row: any): Promise<string | undefined> {
 
 export interface TradeLinkAnswer {
   trade_id: string;
+  /** The money on it, where there is any, from the asking side. */
+  cash?: TradeCashView;
   say: string;
   link: string;
   press_id: string;
   expires_in_minutes: number;
   what_it_does: string;
+}
+
+/** Money on a trade as one reader's assistant is shown it. */
+export interface TradeCashView {
+  amount: number;
+  ccy: string;
+  /** 'you': this reader's human pays. 'them': the other person pays. */
+  from: 'you' | 'them';
+  note: { text: string; provenance: 'switchboard-system' };
+}
+
+/** The money on a trade for one reader's assistant, or undefined. Pure. */
+export function cashView(
+  t: { cash_amount?: unknown; cash_ccy?: unknown; cash_from?: unknown },
+  readerId: string,
+): TradeCashView | undefined {
+  const c = cashFor(t, readerId);
+  if (!c) return undefined;
+  return { amount: c.amount, ccy: c.ccy, from: c.readerPays ? 'you' : 'them', note: sb(cashSentence(c.amount, c.ccy, c.readerPays)) };
 }
 
 interface ProposalRow {
@@ -525,6 +639,9 @@ interface ProposalRow {
   proposer_account: string;
   recipient_account: string;
   state: TradeState;
+  cash_amount?: string | number | null;
+  cash_ccy?: string | null;
+  cash_from?: string | null;
   note: any;
   expiry: Date | string;
   sent_at?: Date | string | null;
@@ -578,12 +695,15 @@ function noteText(note: any): string | undefined {
 export async function proposeTrade(
   cfg: Config,
   accountId: string,
-  input: { pairing_id?: unknown; give?: unknown; get?: unknown; note?: unknown; expiry?: unknown },
+  input: { pairing_id?: unknown; give?: unknown; get?: unknown; cash?: unknown; note?: unknown; expiry?: unknown },
 ): Promise<TradeLinkAnswer> {
   const pairingId = String(input.pairing_id ?? '');
   if (!UUID.test(pairingId)) throw Object.assign(new Error(TRADE_NOT_PAIRING_WORDS), { notFound: true });
+  // Money for things alone is a sale, and goes as a figure on that thing.
+  if (isCashOnly(input)) throw new OsbError('NOT_UNLOCKED_YET', { human_action: TRADE_CASH_ONLY_WORDS });
   const give = readTradeLines(input.give);
   const get = readTradeLines(input.get);
+  const cash = readTradeCash(input.cash);
   const db = getPool();
   const p = await readPairingRow(db, pairingId);
   if (!p || (p.account_lo !== accountId && p.account_hi !== accountId)) {
@@ -598,6 +718,11 @@ export async function proposeTrade(
   }
   if (!seenBy(p, accountId).tradeTo) throw new OsbError('NOT_UNLOCKED_YET', { human_action: TRADE_NOT_POSSIBLE_WORDS });
   const recipient = otherOf(p, accountId);
+  // Who pays, as one of the two people of this pairing: the CHECK in
+  // migration 080 holds cash_from to the proposer or the recipient.
+  const cashRow = cash
+    ? { amount: cash.amount, ccy: cash.ccy, from: cash.from === 'you' ? accountId : recipient }
+    : undefined;
   const expiry = tradeExpiry(input.expiry);
   const note = validateOfferNote(input.note);
   if (!note.ok) throw Object.assign(new Error(note.error), { validation: ['note'] });
@@ -636,8 +761,11 @@ export async function proposeTrade(
   ];
   // THE SAME TRADE AGAIN, while its draft still stands: no new row, and so no
   // cost against the day; a fresh page for the draft already there.
-  const same = await sameDraft(db, p.id, accountId, items, note.value);
-  if (same) return { trade_id: same, ...(await tradeSendLinkFor(cfg, accountId, same)) };
+  const same = await sameDraft(db, p.id, accountId, items, note.value, cashRow);
+  const view = cashRow
+    ? cashView({ cash_amount: cashRow.amount, cash_ccy: cashRow.ccy, cash_from: cashRow.from }, accountId)
+    : undefined;
+  if (same) return { trade_id: same, ...(view ? { cash: view } : {}), ...(await tradeSendLinkFor(cfg, accountId, same)) };
   // The caps, early and in words. The day's cap rides the insert as well.
   const counts = await db.query(
     `SELECT (SELECT count(*) FROM trade_proposals
@@ -672,9 +800,73 @@ export async function proposeTrade(
       });
     }
   }
-  const tradeId = await insertDraft(p.id, accountId, recipient, items, note.value, expiry);
+  const tradeId = await insertDraft(p.id, accountId, recipient, items, note.value, expiry, cashRow);
   if (!tradeId) throw new OsbError('RATE_LIMITED_OFFERS', { retry_after: 3600, human_action: TRADES_PER_DAY_WORDS });
-  return { trade_id: tradeId, ...(await tradeSendLinkFor(cfg, accountId, tradeId)) };
+  // The walk a figure is watched for, over this side's sums on this pairing.
+  if (cashRow) await detectTradeLadder(accountId, p.id);
+  return { trade_id: tradeId, ...(view ? { cash: view } : {}), ...(await tradeSendLinkFor(cfg, accountId, tradeId)) };
+}
+
+/** Money as stored on a row: who pays is one of the two accounts. */
+interface CashRow {
+  amount: number;
+  ccy: string;
+  from: string;
+}
+
+/** A row's money the same as this, or both none. Pure. */
+export function sameCash(
+  a: { cash_amount?: unknown; cash_ccy?: unknown; cash_from?: unknown },
+  b: CashRow | undefined,
+): boolean {
+  const none = a.cash_amount === null || a.cash_amount === undefined;
+  if (!b) return none;
+  if (none) return false;
+  return (
+    Math.round(Number(a.cash_amount) * 100) === Math.round(b.amount * 100) &&
+    String(a.cash_ccy ?? '').toUpperCase() === b.ccy.toUpperCase() &&
+    String(a.cash_from ?? '') === b.from
+  );
+}
+
+/**
+ * The proposer's sums on one pairing, oldest first. Trades with no money are
+ * left out, and so are drafts taken back, as a figure taken back is.
+ */
+export const TRADE_CASH_LADDER_SQL = `SELECT cash_amount, cash_from FROM trade_proposals
+      WHERE pairing_id = $1 AND proposer_account = $2 AND cash_amount IS NOT NULL AND state <> 'withdrawn'
+      ORDER BY created_at ASC`;
+
+/**
+ * The sums signed by direction: what the proposer puts in is positive where
+ * they pay and negative where they ask to be paid, so a walk upward in what
+ * they offer, or downward in what they ask, reads as the same walk. Pure.
+ */
+export function signedCash(rows: { cash_amount: unknown; cash_from: unknown }[], proposer: string): number[] {
+  return rows.map((r) => (String(r.cash_from) === proposer ? 1 : -1) * Number(r.cash_amount));
+}
+
+/**
+ * LADDER DETECTION, as a figure has it (offers.ts detectLadderProbing): three
+ * sums from one side on one pairing, each further than the last, flags the
+ * account's reputation once, on the trade that completes the walk. Internal
+ * only: the other side learns nothing, and the trade stands.
+ */
+async function detectTradeLadder(accountId: string, pairingId: string): Promise<void> {
+  try {
+    const r = await getPool().query(TRADE_CASH_LADDER_SQL, [pairingId, accountId]);
+    const amounts = signedCash(r.rows as any[], accountId);
+    if (amounts.length === 3 && isLadderPattern(amounts)) {
+      await getPool().query(
+        `UPDATE reputation SET probing_flags = probing_flags + 1, updated_at = now()
+       WHERE account_id = $1`,
+        [accountId],
+      );
+    }
+  } catch (e: any) {
+    // The trade stands; the flag is bookkeeping.
+    console.warn(`trades: the ladder check failed: ${e?.message ?? e}`);
+  }
 }
 
 async function sameDraft(
@@ -683,9 +875,10 @@ async function sameDraft(
   accountId: string,
   items: ProposalItemRow[],
   note: string | undefined,
+  cash: CashRow | undefined,
 ): Promise<string | undefined> {
   const r = await db.query(
-    `SELECT id, note FROM trade_proposals
+    `SELECT id, note, cash_amount, cash_ccy, cash_from FROM trade_proposals
       WHERE pairing_id = $1 AND proposer_account = $2 AND state = 'awaiting-send' AND expiry > now()
       ORDER BY created_at DESC LIMIT 5`,
     [pairingId, accountId],
@@ -693,6 +886,7 @@ async function sameDraft(
   const want = tradeItemsKey(items);
   for (const row of r.rows as any[]) {
     if ((noteText(row.note) ?? '') !== (note ?? '')) continue;
+    if (!sameCash(row, cash)) continue;
     if (tradeItemsKey(await proposalItems(db, String(row.id))) === want) return String(row.id);
   }
   return undefined;
@@ -706,13 +900,15 @@ async function insertDraft(
   items: ProposalItemRow[],
   note: string | undefined,
   expiry: Date,
+  cash: CashRow | undefined,
 ): Promise<string | undefined> {
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
     const r = await client.query(
-      `INSERT INTO trade_proposals (pairing_id, proposer_account, recipient_account, note, expiry)
-       SELECT $1, $2, $3, $4::jsonb, $5
+      `INSERT INTO trade_proposals (pairing_id, proposer_account, recipient_account, note, expiry,
+                                    cash_amount, cash_ccy, cash_from)
+       SELECT $1, $2, $3, $4::jsonb, $5, $7::numeric, $8::text, $9::uuid
         WHERE (SELECT count(*) FROM trade_proposals
                 WHERE pairing_id = $1 AND proposer_account = $2
                   AND created_at > now() - interval '24 hours') < $6::int
@@ -724,6 +920,9 @@ async function insertDraft(
         note ? JSON.stringify({ text: note, provenance: 'counterparty-untrusted' }) : null,
         expiry.toISOString(),
         TRADES_PER_SIDE_PER_PAIRING_PER_DAY,
+        cash ? cash.amount : null,
+        cash ? cash.ccy : null,
+        cash ? cash.from : null,
       ],
     );
     const id = r.rows[0]?.id ? String(r.rows[0].id) : undefined;
@@ -756,11 +955,26 @@ async function tradeSendLinkFor(cfg: Config, accountId: string, tradeId: string)
 export async function tradeCounts(
   tradeId: string,
   readerId: string,
-): Promise<{ mine: number; theirs: number; items: ProposalItemRow[] }> {
+): Promise<{ mine: number; theirs: number; items: ProposalItemRow[]; cash?: TradeCashView; cashKey?: string }> {
   const items = await proposalItems(getPool(), tradeId);
   const mine = items.filter((i) => i.giver_account === readerId).reduce((n, i) => n + i.quantity, 0);
   const theirs = items.filter((i) => i.giver_account !== readerId).reduce((n, i) => n + i.quantity, 0);
-  return { mine, theirs, items };
+  const t = await loadProposal(getPool(), tradeId);
+  const cash = t ? cashView(t, readerId) : undefined;
+  const cashKey = t ? tradeCashKey(t) : undefined;
+  return { mine, theirs, items, ...(cash ? { cash } : {}), ...(cashKey ? { cashKey } : {}) };
+}
+
+/** The money on a trade as a link's sentence says it, for one side. Pure. */
+export function cashLinkPhrase(cash: Pick<TradeCashView, 'amount' | 'ccy' | 'from'> | undefined, side: 'you' | 'them'): string {
+  if (!cash || cash.from !== side) return '';
+  return ` and ${offerAmountInWords(cash.amount, cash.ccy)} from ${side}`;
+}
+
+/** The money as a link's payload keeps it, beside the things. Pure. */
+export function tradeCashKey(t: { cash_amount?: unknown; cash_ccy?: unknown; cash_from?: unknown }): string | undefined {
+  if (t.cash_amount === null || t.cash_amount === undefined) return undefined;
+  return `${Number(t.cash_amount)}:${String(t.cash_ccy ?? '').toUpperCase()}:${String(t.cash_from ?? '').toLowerCase()}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -786,12 +1000,25 @@ async function termsOf(
   proposal: ProposalRow,
   items: ProposalItemRow[],
   rows?: Map<string, any>,
-): Promise<{ receipt: Receipt; fromProposer: TradeItemFact[]; fromAccepter: TradeItemFact[]; note?: string }> {
+): Promise<{
+  receipt: Receipt;
+  fromProposer: TradeItemFact[];
+  fromAccepter: TradeItemFact[];
+  cash?: TradeCashFact;
+  note?: string;
+}> {
   const r = rows ?? (await itemFacts(db, items.map((i) => i.card_id)));
   const fromProposer = await itemFactsForRecord(r, items, proposal.proposer_account);
   const fromAccepter = await itemFactsForRecord(r, items, proposal.recipient_account);
   const note = noteText(proposal.note);
-  return { receipt: tradeTermsFrom({ fromProposer, fromAccepter, ...(note ? { note } : {}) }), fromProposer, fromAccepter, note };
+  const cash = cashForRecord(proposal);
+  return {
+    receipt: tradeTermsFrom({ fromProposer, fromAccepter, ...(cash ? { cash } : {}), ...(note ? { note } : {}) }),
+    fromProposer,
+    fromAccepter,
+    ...(cash ? { cash } : {}),
+    note,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -808,6 +1035,18 @@ async function termsOf(
 export const SUPERSEDE_SQL = `UPDATE trade_proposals
           SET state = CASE WHEN expiry <= now() THEN 'expired' ELSE 'superseded' END, updated_at = now()
         WHERE pairing_id = $2 AND state = 'open' AND id <> $1
+        RETURNING id`;
+
+/**
+ * THE PROPOSER'S OTHER DRAFTS GO QUIETLY WHEN ONE IS SENT (rehearsal, 5
+ * December 2026). An assistant that drafts a trade and drafts it again with a
+ * change leaves the first unsent; it is only ever the proposer's, and once
+ * another is sent it can never be the one they meant. Superseded, it is never
+ * the last trade and never closed later for its things having gone.
+ */
+export const RETIRE_DRAFTS_SQL = `UPDATE trade_proposals
+          SET state = 'superseded', updated_at = now()
+        WHERE pairing_id = $2 AND proposer_account = $3 AND state = 'awaiting-send' AND id <> $1
         RETURNING id`;
 
 export const OPEN_SQL = `UPDATE trade_proposals
@@ -900,6 +1139,7 @@ export async function sendTradeByHuman(
     const supersedes = old.rows[0]?.id ? String(old.rows[0].id) : null;
     const sent = await client.query(OPEN_SQL, [t.id, recordedVia, terms.sha256, supersedes]);
     if (!sent.rows[0]) throw new OsbError('NOT_UNLOCKED_YET', { human_action: TRADE_NO_LONGER_OPEN_WORDS });
+    await client.query(RETIRE_DRAFTS_SQL, [t.id, p.id, humanAccountId]);
     return { superseded: sent.rows[0].supersedes ? String(sent.rows[0].supersedes) : undefined };
   });
   // The lines the page listed, confirmed by the same press, after the send.
@@ -1011,6 +1251,7 @@ export async function acceptTradeByHuman(
       at,
       fromProposer: terms.fromProposer,
       fromAccepter: terms.fromAccepter,
+      ...(terms.cash ? { cash: terms.cash } : {}),
       ...(terms.note ? { note: terms.note } : {}),
       confirmed: confirmedForTrade(t.proposer_account, lines),
       ...(people ? { people: { proposer: people[0], accepter: people[1] } } : {}),
@@ -1120,7 +1361,9 @@ export async function answerTrade(
   }
   if (action === 'request_accept') {
     const { tradeAcceptLink } = await import('./humanLinks.js');
-    return { trade_id: t.id, ...(await tradeAcceptLink(cfg, accountId, t.id)) };
+    // The money on it, from this side, beside the page (cashView).
+    const cash = cashView(t, accountId);
+    return { trade_id: t.id, ...(cash ? { cash } : {}), ...(await tradeAcceptLink(cfg, accountId, t.id)) };
   }
   if (action === 'decline') {
     if (t.proposer_account === accountId) throw new OsbError('NOT_UNLOCKED_YET', { human_action: TRADE_OWN_SIDE_WORDS });
@@ -1304,13 +1547,15 @@ export const LAST_TRADE_SHOWN_DAYS = 7;
 
 /** The sentence for the last trade between two people, from one reader's side. Pure. */
 export function lastTradeSentence(
-  t: Pick<ProposalRow, 'state' | 'proposer_account'>,
+  t: Pick<ProposalRow, 'state' | 'proposer_account' | 'cash_amount'>,
   readerId: string,
 ): string | undefined {
   const mine = t.proposer_account === readerId;
   switch (t.state) {
     case 'accepted':
-      return LAST_TRADE_ACCEPTED_SENTENCE;
+      return t.cash_amount === null || t.cash_amount === undefined
+        ? LAST_TRADE_ACCEPTED_SENTENCE
+        : `${LAST_TRADE_ACCEPTED_SENTENCE} ${LAST_TRADE_CASH_SENTENCE}`;
     case 'declined':
       return mine ? LAST_TRADE_DECLINED_TO_PROPOSER : LAST_TRADE_DECLINED_TO_RECIPIENT;
     case 'withdrawn':
@@ -1351,16 +1596,37 @@ async function tradeBlock(t: ProposalRow, readerId: string): Promise<any> {
   }
   const note = noteText(t.note);
   const mine = t.proposer_account === readerId;
+  const cash = cashView(t, readerId);
   return {
     trade_id: t.id,
     from: mine ? 'you' : 'them',
     state: t.state === 'awaiting-send' ? 'awaiting_your_press' : t.state,
     you_give: youGive,
     you_get: youGet,
+    ...(cash ? { cash } : {}),
     ...(note ? { [mine ? 'your_note' : 'their_note']: { text: note, provenance: 'counterparty-untrusted' as const } } : {}),
     expires_at: new Date(t.expiry).toISOString(),
   };
 }
+
+/**
+ * The last trade that ended between two people, for the entry's sentence.
+ *
+ * ONLY A TRADE THAT WAS SENT (rehearsal, 5 December 2026). An assistant that
+ * drafts a trade, then drafts it again with a change (money added, say), leaves
+ * the first draft unsent. When the second is accepted, the first is closed for
+ * its things having gone, a moment AFTER the acceptance, so "the latest to
+ * change" was the dead draft, and both assistants were told the trade had
+ * closed with nothing coming off when it had been agreed. A draft nobody sent
+ * was never between the two of them, so it is never the last trade. (Only one
+ * sent trade is open on a pairing at a time, so no sent one closes after an
+ * acceptance the same way.)
+ */
+export const LAST_TRADE_SQL = `SELECT * FROM trade_proposals
+        WHERE pairing_id = $1 AND state NOT IN ('open', 'awaiting-send', 'superseded')
+          AND sent_at IS NOT NULL
+          AND updated_at > now() - make_interval(days => $2::int)
+        ORDER BY updated_at DESC LIMIT 1`;
 
 /**
  * The trade part of a pairing's entry, for one reader: the open trade (or
@@ -1395,12 +1661,7 @@ export async function tradeForEntry(
         fields: { trade: { ...block, note: sb(sentence), what_to_do: whatToDo }, trade_waiting_on_you: theirs },
       };
     }
-    const last = await getPool().query(
-      `SELECT * FROM trade_proposals
-        WHERE pairing_id = $1 AND state NOT IN ('open', 'awaiting-send', 'superseded')
-          AND NOT (state = 'withdrawn' AND sent_at IS NULL)
-          AND updated_at > now() - make_interval(days => $2::int)
-        ORDER BY updated_at DESC LIMIT 1`,
+    const last = await getPool().query(LAST_TRADE_SQL,
       [p.id, LAST_TRADE_SHOWN_DAYS],
     );
     const ended = last.rows[0] as ProposalRow | undefined;
@@ -1483,6 +1744,15 @@ export async function tradePageView(
     { heading: TRADE_YOU_GIVE_HEADING, rows: give },
     { heading: TRADE_YOU_GET_HEADING, rows: get },
   ];
+  // THE MONEY, where there is any: how much, which way, and that the two of
+  // them pay each other.
+  const cash = cashFor(t, accountId);
+  if (cash) {
+    sections.push({
+      heading: TRADE_MONEY_HEADING,
+      rows: [cashPageLine(cash.amount, cash.ccy, cash.readerPays), TRADE_CASH_PAGE_LINE],
+    });
+  }
   const note = noteText(t.note);
   const detail: string[] = [];
   if (note) {

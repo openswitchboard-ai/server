@@ -74,11 +74,19 @@ export interface Negotiation {
 export const MANDATE_AMOUNT_MAX = 100_000_000;
 export const MANDATE_NOTE_MAX = 200;
 
-const CCY_RE = /^[A-Z]{3}$/;
+export const CCY_RE = /^[A-Z]{3}$/;
+
+/** The sentence a currency that is not a three-letter code is refused with. */
+export const CURRENCY_WORDS = 'The currency is a three-letter code, like AUD.';
 
 export type MandateValidation = { ok: true; value: Mandate } | { ok: false; error: string };
 
-function money(label: string, raw: unknown): { ok: true; value: number } | { ok: false; error: string } {
+/**
+ * One sum of money a human gave, held to the rules every figure here keeps:
+ * a number, more than nothing, inside what the switchboard carries, and no
+ * finer than cents. Also the rule for the money on a trade (domain/trades.ts).
+ */
+export function money(label: string, raw: unknown): { ok: true; value: number } | { ok: false; error: string } {
   const n = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
   if (!Number.isFinite(n)) return { ok: false, error: `${label} needs to be a number.` };
   if (n <= 0) return { ok: false, error: `${label} needs to be more than nothing.` };
@@ -115,7 +123,7 @@ export function validateMandate(input: unknown, cardType: 'WANT' | 'HAVE'): Mand
 
   const ccy = String(src.ccy ?? '').trim().toUpperCase();
   if (!CCY_RE.test(ccy)) {
-    return { ok: false, error: 'The currency is a three-letter code, like AUD.' };
+    return { ok: false, error: CURRENCY_WORDS };
   }
 
   const lim = money('Your limit', src.limit);

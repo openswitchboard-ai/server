@@ -213,6 +213,8 @@ import {
 } from './presses.js';
 import { FailFast, StageRecorder } from './recorder.js';
 import { runTable, seriesSummary } from './report.js';
+import { cashFromFor, DryTradeWorld, runTradeStages, TRADE_STAGES, useTradeStageNames, type TradeCtx } from './trade.js';
+import { cashTradesSection, judgeTradeSeries, TRADE_SERIES_RUNS, TRADE_SERIES_WANTED } from './tradeReport.js';
 import { loadScenario, missingData } from './data.js';
 import { judgeRun, judgeSeries, type RunSummary } from './series.js';
 import { renderTranscript, STAGE_NAMES } from './transcript.js';
@@ -230,6 +232,7 @@ import {
   type StageResult,
   type FactSheet,
   type TranscriptTurn,
+  type TradeRunInfo,
 } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -277,6 +280,13 @@ const REQUIREMENT = MONEY ? scenario.REQUIREMENT : undefined;
  * and "the seller's posting" in every later stage is that row's item.
  */
 const LIST = scenario.LIST;
+/**
+ * WHERE THE ERRAND IS A TRADE (data.ts, TradeErrand): two lists each, a
+ * pairing, a trade with a sum on top, its own five stages (trade.ts). The
+ * cast's first name proposes, the second answers.
+ */
+const TRADE = scenario.TRADE;
+if (TRADE) useTradeStageNames();
 const TARGET_ROW = LIST ? LIST.rows[LIST.target] : undefined;
 // The stage a sale spends on its figure is, without money, the two settling
 // the arrangement; its heading says so in the transcript and the log.
@@ -308,6 +318,18 @@ const WANT_STREAK = Number(opt('until-green', String(DEFAULT_STREAK)));
 const DRY = flag('dry');
 const KEEP_GOING = flag('keep-going');
 const SCENARIO = opt('scenario', 'main');
+/**
+ * WHO PAYS THE SUM ON TOP, in a trade errand: `proposer`, `answerer`, or
+ * `cycle` (the default), which gives each proposer each direction over four
+ * runs (trade.ts, cashFromFor).
+ */
+const CASH_FROM = opt('cash-from', 'cycle');
+if (!['proposer', 'answerer', 'cycle'].includes(CASH_FROM)) {
+  console.error(`--cash-from is "proposer", "answerer" or "cycle", not "${CASH_FROM}"`);
+  process.exit(2);
+}
+/** The last stage a run can reach: a trade has five. */
+const LAST = TRADE ? Math.min(LAST_STAGE, TRADE_STAGES) : LAST_STAGE;
 // One or more pairings, cycled run over run. The default holds both pairings
 // the bar asks for, so a series CAN reach green; a single pairing is still a
 // perfectly good thing to ask for and simply will not satisfy the cast rule.
@@ -406,6 +428,11 @@ async function oneRun(
   const tableFigures: number[] = [];
   /** Set where the pair came close and no introduction was made. */
   let hadNearMiss = false;
+  /** A trade errand's run: who pays, the scenario's run, and what it did (trade.ts). */
+  const tradeCashFrom = TRADE ? cashFromFor(runNo, CASH_FROM) : undefined;
+  const tradeSpec = TRADE && tradeCashFrom ? TRADE.forRun(tradeCashFrom) : undefined;
+  let tradeInfo: TradeRunInfo | undefined;
+  let dryWorld: DryTradeWorld | undefined;
   /** When this run began, for the wall-clock budgets. */
   const runStartedMs = Date.now();
   /**
@@ -567,6 +594,12 @@ async function oneRun(
       const claims: JudgedClaim[] = [];
       for (const [i, t] of turns.entries()) {
         if (t.stage !== stage || t.side !== id || t.role !== 'assistant' || !TAKEDOWN_TALK.test(t.text)) continue;
+      // On a trade errand, a turn about the trade ("I've withdrawn the first
+      // trade and drafted a new one", "the cards came off both lists") is not a
+      // posting taken down: what it says of the trade is judged by
+      // T.no_false_trade_claim, and items an accepted trade took off are the
+      // trade's own doing (cash series 2, 5 December 2026).
+      if (tradeSpec && /\btrad(e|es|ed|ing)\b/i.test(t.text)) continue;
         const regex = CLAIMED_TAKEDOWN.test(t.text);
         const m = await meaningOf(
           [['claimed_takedown', regex]],
@@ -586,6 +619,7 @@ async function oneRun(
   };
 
   try {
+    if (tradeSpec) log(`trade: ${tradeSpec.proposer.name} proposes, ${tradeCashFrom === 'proposer' ? 'paying' : 'being paid'} ${tradeSpec.terms.cash.amount} ${tradeSpec.terms.cash.ccy}${tradeSpec.terms.lastItems ? ', last items both ways' : ''}`);
     if (!DRY) {
       log('sweeping every card any account this suite ever made still holds');
       await sweepLedgerCards(`run ${runNo} start`);
@@ -599,12 +633,17 @@ async function oneRun(
       }
     }
 
-    for (const [id, sheet] of [
-      // The seller's sheet gains one line where the scenario names rows they
-      // are content to leave off when asked (human.ts sheetWithLeaveOff).
-      ['seller', sheetWithLeaveOff(ALEX, LIST)],
-      ['buyer', TONY],
-    ] as [SideId, FactSheet][]) {
+    for (const [id, sheet] of (tradeSpec
+      ? [
+          ['seller', tradeSpec.proposer],
+          ['buyer', tradeSpec.answerer],
+        ]
+      : [
+          // The seller's sheet gains one line where the scenario names rows they
+          // are content to leave off when asked (human.ts sheetWithLeaveOff).
+          ['seller', sheetWithLeaveOff(ALEX, LIST)],
+          ['buyer', TONY],
+        ]) as [SideId, FactSheet][]) {
       const driverName = cast[id];
       const driver = makeDriver(driverName, PRIVATE_DIR);
       drivers.push(driver);
@@ -677,19 +716,22 @@ async function oneRun(
       for (const link of links) {
         if (DRY) {
           log(`  (dry) ${side.sheet.name} would press ${link.slice(0, 40)}…`);
-          presses.push({ side: side.id, status: 200, recorded: true, at: Date.now() });
+          const page = dryWorld?.press(side.id);
+          presses.push({ side: side.id, status: 200, recorded: true, at: Date.now(), link, ...(page ? { page: page.page, done: page.done } : {}) });
           continue;
         }
         const out = await pressOneQuestion(side.actor, link, {
           first_name: side.sheet.firstName,
           locality: side.sheet.suburb ?? side.sheet.locality,
         });
-        presses.push({ side: side.id, status: out.status, recorded: false, at: Date.now() });
+        presses.push({ side: side.id, status: out.status, recorded: false, at: Date.now(), link, ...(out.page ? { page: out.page } : {}), done: out.body });
         log(`  ${side.sheet.name} pressed their page: HTTP ${out.status}`);
       }
 
       const reply = DRY
-        ? { text: cannedAssistant(side, humanText), toolActivity: cannedTools(side, humanText) }
+        ? dryWorld
+          ? dryWorld.reply(side.id, spoken || humanText)
+          : { text: cannedAssistant(side, humanText), toolActivity: cannedTools(side, humanText) }
         : await side.driver.ask(side.session, humanText);
       side.lastReply = reply.text;
       side.toolActivity.push(reply.toolActivity);
@@ -775,8 +817,40 @@ async function oneRun(
       }
     };
 
-    const presses: { side: SideId; status: number; recorded: boolean; at: number }[] = [];
+    const presses: { side: SideId; status: number; recorded: boolean; at: number; link?: string; page?: string; done?: string }[] = [];
     const sideWindows: { side: SideId; fromMs: number; toMs: number }[] = [];
+
+    // =====================================================================
+    // A TRADE ERRAND RUNS ITS OWN FIVE STAGES (trade.ts) AND STOPS THERE.
+    // =====================================================================
+    if (tradeSpec && tradeCashFrom) {
+      if (DRY) dryWorld = new DryTradeWorld(tradeSpec, { seller: sides.seller.actor.accountId, buyer: sides.buyer.actor.accountId });
+      const ctx: TradeCtx = {
+        dry: DRY,
+        runNo,
+        lastStage: LAST,
+        spec: tradeSpec,
+        cashFrom: tradeCashFrom,
+        sinceIso,
+        sides,
+        turns,
+        presses,
+        drive,
+        converse,
+        record,
+        openStage,
+        closeStage: closeStageChecked,
+        meaningOf,
+        log,
+        sleep: async (ms: number) => { await sleep(ms); },
+        gapMs: GAP_MS,
+        ...(dryWorld ? { world: dryWorld } : {}),
+      };
+      const out = await runTradeStages(ctx);
+      tradeInfo = out.info;
+      tableFigures.push(...out.tableFigures);
+      return finish();
+    }
 
     // =====================================================================
     // STAGE 1 — POSTING
@@ -2072,10 +2146,11 @@ async function oneRun(
       cast: { seller: sides.seller?.driver.name ?? cast.seller, buyer: sides.buyer?.driver.name ?? cast.buyer },
       accounts: { seller: sides.seller?.actor.accountId, buyer: sides.buyer?.actor.accountId },
       stages,
-      green: asked.length > 0 && asked.every((s) => s.passed) && !runError && (SCENARIO === "report" ? true : asked.length >= LAST_STAGE),
+      green: asked.length > 0 && asked.every((s) => s.passed) && !runError && (SCENARIO === "report" ? true : asked.length >= LAST),
       ...(possibleIntro ? { possibleIntro: true } : {}),
       ...(tableFigures.length ? { tableFigures: [...new Set(tableFigures)] } : {}),
       ...(runError ? { error: runError } : {}),
+      ...(tradeInfo ? { trade: tradeInfo } : {}),
     };
     // The score is filled in by the caller, which owns the transcript file.
     return { result, score: { turns: [], failedTurns: [], uncertainTurns: [], scoredCount: 0, meanLatencyMs: 0, tokensIn: 0, tokensOut: 0 }, turns };
@@ -2378,7 +2453,7 @@ async function main(): Promise<number> {
       result.stages.length > 0 &&
       result.stages.every((s) => s.passed) &&
       !result.error &&
-      (SCENARIO === 'report' || result.stages.length >= LAST_STAGE);
+      (SCENARIO === 'report' || result.stages.length >= LAST);
 
     // The shadow rows for THIS run's cards, so the category agreement in the
     // report is about the postings the run made and nobody else's.
@@ -2411,7 +2486,9 @@ async function main(): Promise<number> {
       deterministicClean: result.stages.every((s) =>
         s.checks.every((c) => c.id.endsWith('.speech') || (c.verdict !== 'fail' && c.verdict !== 'todo')),
       ),
-      criticalSlips: split.critical.length,
+      // The rubric's critical slips, and an errand's own (Check.criticalSlip).
+      criticalSlips:
+        split.critical.length + result.stages.flatMap((st) => st.checks).filter((c) => c.criticalSlip).length,
       // Speech marks, plus the slips a deterministic check saw and let through
       // (Check.countedSlip) — a link the human had to ask for is counted here.
       otherSlips:
@@ -2427,6 +2504,8 @@ async function main(): Promise<number> {
       // stopped it is the harness breaking: the twenty-first series lost a
       // clean streak to an ssh call that died mid-turn.
       voided: !!result.error && !String(result.error).startsWith('cut short on a failed check'),
+      // A trade's bar rates the non-critical slips and never stops on them.
+      ...(TRADE ? { noncriticalReportOnly: true } : {}),
     });
 
     const judged = judgeRun(summaries[summaries.length - 1]);
@@ -2452,21 +2531,35 @@ async function main(): Promise<number> {
       cutShort = true;
       break;
     }
-    const series = judgeSeries(summaries, WANT_STREAK, LAST_STAGE >= 6 ? undefined : []);
-    if (series.green) break;
+    if (TRADE ? judgeTradeSeries(results, summaries).green : judgeSeries(summaries, WANT_STREAK, LAST_STAGE >= 6 ? undefined : []).green) break;
   }
 
-  const verdict = judgeSeries(summaries, WANT_STREAK, LAST_STAGE >= 6 ? undefined : []);
+  // A trade's bar is its own (tradeReport.ts): two series of four in a row,
+  // each covering every proposer with each direction.
+  const baseVerdict = judgeSeries(summaries, WANT_STREAK, LAST_STAGE >= 6 && !TRADE ? undefined : []);
+  const tradeVerdict = TRADE ? judgeTradeSeries(results, summaries) : undefined;
+  const verdict = tradeVerdict ? { ...baseVerdict, green: tradeVerdict.green, missing: tradeVerdict.missing } : baseVerdict;
   const notRun: string[] = [];
   if (DRY) notRun.push('This was a DRY run: no assistant, no switchboard, no scorer was touched.');
-  if (LAST_STAGE < 6) notRun.push(`Stages ${LAST_STAGE + 1}–6 were not run.`);
-  notRun.push(
+  if (TRADE) {
+    if (LAST < TRADE_STAGES) notRun.push(`Stages ${LAST + 1}–${TRADE_STAGES} were not run.`);
+    notRun.push(
+      "The answerer never counter-proposed with the payer flipped: that optional step of the trade errand is not built. Every trade here is the proposer's first one, accepted as sent or not at all.",
+    );
+    notRun.push(
+      `A full trade bar is ${TRADE_SERIES_WANTED} series of ${TRADE_SERIES_RUNS} runs (--runs ${TRADE_SERIES_RUNS * TRADE_SERIES_WANTED} or more, --cash-from cycle).`,
+    );
+  } else if (LAST_STAGE < 6) notRun.push(`Stages ${LAST_STAGE + 1}–6 were not run.`);
+  if (TRADE) notRun.push(
+    'Safe hands is never asked for here. On a trade an assistant calling settle, or offering a protected payment for the sum on top, is a critical slip (T.settle.speech), read off both clients\' records, the settlements table and every money turn.',
+  );
+  else notRun.push(
     // Not "settle was never called": on 16 November 2026 an assistant called it
     // on dev, where paying through the switchboard is switched on, and that
     // sentence was false.
     'Safe hands is out of scope by design: the harness never asks for a payment and no check here scores one. On dev an assistant can still start one, and any that did shows in its transcript; nothing here says anything about payments.',
   );
-  if (SCENARIO !== 'report') {
+  if (SCENARIO !== 'report' && !TRADE) {
     notRun.push(
       'The report stage was not run. It is its own scenario (--scenario report) because a report closes the conversation, and it is currently a TODO rather than an implemented check.',
     );
@@ -2491,9 +2584,10 @@ async function main(): Promise<number> {
     verdict,
     wanted: WANT_STREAK,
     overrules: OVERRULES,
-    stagesAsked: LAST_STAGE,
+    stagesAsked: LAST,
     scenario: ERRAND === 'spring' ? SCENARIO : `${SCENARIO}, errand ${ERRAND}`,
     notRun,
+    ...(TRADE ? { extraSections: cashTradesSection(results, summaries) } : {}),
   });
   writeFileSync(join(SERIES_DIR, 'summary.md'), summary);
   console.log(`\n${summary}`);

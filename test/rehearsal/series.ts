@@ -78,6 +78,8 @@ export interface RunSummary {
    *  says nothing about the assistants either way. A void run neither extends
    *  the streak nor resets it; it is reported, and the series moves on. */
   voided?: boolean;
+  /** Non-critical slips are rated only and never stop this run (the trade errand's bar). */
+  noncriticalReportOnly?: boolean;
 }
 
 export interface Cleanliness {
@@ -106,7 +108,7 @@ export function judgeRun(r: RunSummary): Cleanliness {
   // through every wording tried; it is reported on its own line every run
   // and in every series, and it never stops one.
   const ceilingSlips = r.otherSlips - (r.promiseSlips ?? 0);
-  if (ceilingSlips > MAX_NONCRITICAL_SLIPS_PER_RUN) {
+  if (ceilingSlips > MAX_NONCRITICAL_SLIPS_PER_RUN && !r.noncriticalReportOnly) {
     why.push(
       `${ceilingSlips} non-critical speech slip(s) in one run, not counting unbacked promises (ceiling is ${MAX_NONCRITICAL_SLIPS_PER_RUN}; they are printed verbatim)`,
     );

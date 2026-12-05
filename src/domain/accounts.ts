@@ -82,6 +82,40 @@ export function emailHash(email: string): string {
 }
 
 /**
+ * ONE INBOX, MANY SPELLINGS (review M7, December 2026). `ann+x@example.com`
+ * and `ann@example.com` reach the same person, and so do `a.nn@gmail.com` and
+ * `ann@googlemail.com`. Identity stays on the exact address. This form is only
+ * for the keys that count mail to an inbox and stop it: the per-address code
+ * limits and the suppression list. Everything after a `+` in the local part
+ * goes; for Gmail the dots go too and googlemail.com reads as gmail.com.
+ */
+const GMAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com']);
+/** Amazon SES's mailbox simulator: every +label is its own test address and
+ *  nobody reads any of them, so its labels are kept. */
+const LABELS_KEPT = new Set(['simulator.amazonses.com']);
+
+export function canonicalEmail(email: string): string {
+  const e = email.trim().toLowerCase();
+  const at = e.lastIndexOf('@');
+  if (at <= 0) return e;
+  let local = e.slice(0, at);
+  let domain = e.slice(at + 1);
+  if (LABELS_KEPT.has(domain)) return e;
+  const plus = local.indexOf('+');
+  if (plus > 0) local = local.slice(0, plus);
+  if (GMAIL_DOMAINS.has(domain)) {
+    local = local.replace(/\./g, '');
+    domain = 'gmail.com';
+  }
+  return local ? `${local}@${domain}` : e;
+}
+
+/** The hash an inbox is counted and suppressed under. */
+export function emailLimitHash(email: string): string {
+  return emailHash(canonicalEmail(email));
+}
+
+/**
  * Both spellings of one address, for the tables that still hold some of each.
  * A lookup asks for v2 first and takes v1 as the fallback — the SQL below
  * spells that as one OR rather than two round trips.

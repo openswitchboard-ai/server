@@ -109,6 +109,21 @@ export async function quarantinePhoto(args: {
     // The one thing that must never follow a failed copy is a delete. No key
     // and no label in the line: which introduction is enough to go looking.
     quarantineLog('photo-quarantine-failed', { match_id: match_id ?? 'unknown' });
+    // AND THE SWEEP MUST NOT DELETE IT EITHER (review L9, 4 December 2026).
+    // The original is the only copy, and the photo sweep deletes it at the
+    // row's expiry. So the row's expiry moves ten years out, and the operator
+    // is told at warn, the same way a review is, to copy it by hand.
+    try {
+      await getPool().query(
+        `UPDATE conversation_photos SET expires_at = now() + interval '3650 days' WHERE s3_key = $1`,
+        [key],
+      );
+    } catch {
+      /* the warn line below still goes */
+    }
+    console.warn(
+      JSON.stringify({ event: 'photo-quarantine-failed-original-kept', match_id: match_id ?? 'unknown' }),
+    );
     return { held: false };
   }
 

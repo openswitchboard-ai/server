@@ -13,6 +13,7 @@
  *    (its auth looks exclusively at the Authorization header);
  *  - these routes 404 on the MCP hostname (and /mcp 404s on this one).
  */
+import { TERMS_STATEMENT, TERMS_VERSION, termsCurrent } from './terms.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   ACCOUNTLESS_VERIFICATIONS_PER_HOUR,
@@ -22,6 +23,7 @@ import {
   killSwitchLimiter,
   assistantDisconnectLimiter,
   pinAttemptLimiter,
+  codeCheckLimiter,
   rateLimitBypassed,
   verificationEmailLimiter,
 } from '../abuseLimit.js';
@@ -110,7 +112,7 @@ import {
 } from '../domain/channelPhoto.js';
 import { settlementsConfigured } from '../config.js';
 import { formatMinor, isZeroDecimal, settlementBreakdown, toMinorUnits } from '../stripe.js';
-import { createAuthCode, validateAuthorizeRequest } from '../auth/oauth.js';
+import { createAuthCode, oauthRequestDigest, validateAuthorizeRequest } from '../auth/oauth.js';
 import * as pages from './pages.js';
 import * as home from './pagesHome.js';
 import * as sess from './session.js';
@@ -294,8 +296,29 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
       }
     });
 
+    // NO PAGE ON THIS HOST IS KEPT BY THE BROWSER (review L6, 4 December
+    // 2026). Every one is about one signed-in person, and some carry a key or
+    // a name: a shared family device must not be able to bring one back from
+    // history or the back button.
     const html = (reply: FastifyReply, body: string, code = 200) =>
-      reply.code(code).type('text/html').send(body);
+      reply.code(code).header('cache-control', 'no-store').type('text/html').send(body);
+
+    // Too many code checks from one connection (review M1): answered before
+    // the code is looked at, on all three doors that check one.
+    const codeChecksSpent = async (req: FastifyRequest): Promise<boolean> => {
+      if (!(!rateLimitBypassed(req.headers as Record<string, unknown>, cfg) && await codeCheckLimiter.limited(req.ip))) return false;
+      req.log.warn({ ip: req.ip }, 'code-check: per-IP limit hit');
+      return true;
+    };
+    const tooManyCodeChecks = (reply: FastifyReply) =>
+      html(
+        reply,
+        pages.messagePage(
+          'Too many tries',
+          '<p>Too many codes have been tried from this connection. Wait a quarter of an hour and try again.</p>',
+        ),
+        429,
+      );
 
     /** The three lines a settlement charges the buyer, written out for a
      *  human. The seller receives the agreed amount in full; the introductory
@@ -513,7 +536,7 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
       if (!a) return html(reply, pages.landingPage());
       // The onboarding question sits between the PIN and everything else, so
       // the front page sends a first-time person there before it renders.
-      if (!(await holdsCredential(s.accountId, a)) || a.status === 'pending' || !a.onboarded_at) {
+      if (!(await holdsCredential(s.accountId, a)) || a.status === 'pending' || !a.onboarded_at || !termsCurrent(a)) {
         return reply.redirect(await nextStep(s.accountId, s as Session), 303);
       }
       // What this page asks for is what it is going to show: the gates. The
@@ -963,13 +986,22 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
     };
 
     counter.post('/verify', async (req, reply) => {
+      if (await codeChecksSpent(req)) return tooManyCodeChecks(reply);
       const b: any = req.body ?? {};
       const result = await verifyByCode(cfg, String(b.verification_id ?? ''), String(b.code ?? ''));
       return finishVerification(req, reply, result, String(b.verification_id ?? ''));
     });
 
+    // The emailed link: a visit shows a button, and only the button's POST
+    // spends the link and signs in (review M19; pages.linkSignInPage).
     counter.get('/verify', async (req, reply) => {
       const t = String((req.query as any)?.t ?? '');
+      if (!t) return html(reply, pages.linkDeadPage('invalid'), 404);
+      return html(reply, pages.linkSignInPage(t));
+    });
+
+    counter.post('/verify/link', async (req, reply) => {
+      const t = String((req.body as any)?.t ?? '');
       if (!t) return html(reply, pages.linkDeadPage('invalid'), 404);
       const result = await verifyByLinkToken(cfg, t);
       return finishVerification(req, reply, result);
@@ -1006,6 +1038,17 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
       void html(reply, pages.confirmItsYouPage(c, next));
       return false;
     };
+
+    // "Sign out everywhere else" (review M6). The session in front of the
+    // person is enough: the worst anyone can do with it is sign the owner out,
+    // and the owner signs back in with an emailed code.
+    counter.post('/security/sign-out-others', async (req, reply) => {
+      const s = await requireSession(req, reply);
+      if (!s) return;
+      const ended = await sess.endOtherSessions(s.accountId!, s.id);
+      req.log.info({ account_id: s.accountId, ended }, 'security: signed out everywhere else');
+      return reply.redirect('/security?signed_out=1', 303);
+    });
 
     counter.get('/security', async (req, reply) => {
       const s = await requireSession(req, reply);
@@ -1068,7 +1111,8 @@ export function registerCounterRoutes(app: FastifyInstance, cfg: Config): void {
                 .replace(' am', 'am')
                 .replace(' pm', 'pm')}`
             : undefined,
-        }),
+        },
+        (req.query as any)?.signed_out ? 'Every other browser and device is signed out.' : undefined),
       );
     });
 
@@ -1175,6 +1219,8 @@ in on this device and lets you approve what is waiting.</p>
         return html(reply, pages.confirmItsYouPage(await ceremonyFor(s.accountId!, sess.isStronglyElevated(s), a), '/pin'), 403);
       }
       await ops.setAccountPin(s.accountId!, await hashPin(pin));
+      // A new PIN ends every other session on the account (review M6).
+      await sess.endOtherSessions(s.accountId!, s.id);
       // Set behind the account's own credential (or inside registration, where
       // there is none yet), so nothing about this PIN waits.
       await clearPinHold(s.accountId!);
@@ -1267,6 +1313,7 @@ in on this device and lets you approve what is waiting.</p>
       const s = await requireSession(req, reply);
       if (!s) return;
       if (!(await recoverable(s.accountId!))) return reply.redirect('/security', 303);
+      if (await codeChecksSpent(req)) return tooManyCodeChecks(reply);
       const b: any = req.body ?? {};
       const vid = String(b.verification_id ?? '');
       const result = await verifyByCode(cfg, vid, String(b.code ?? ''));
@@ -1300,6 +1347,7 @@ in on this device and lets you approve what is waiting.</p>
       // The hold first, then the PIN, so the new PIN never stands unheld.
       const from = await holdRecoveredPin(s.accountId!);
       await ops.setAccountPin(s.accountId!, await hashPin(pin));
+      await sess.endOtherSessions(s.accountId!, s.id); // review M6
       // At once, and before the page answers: this is the one line that tells
       // the owner if it was not them.
       const email = await ops.accountEmail(s.accountId!, 'security-notice');
@@ -1380,6 +1428,8 @@ in on this device and lets you approve what is waiting.</p>
       const enrolledHeld =
         (await passkeyHeldUntil(s.accountId!, enrolledId)) ?? (await pinHeldUntil(s.accountId!));
       await sess.elevateSession(s.id, PIN_ELEVATION_MINUTES, enrolledHeld ? 'code' : 'passkey');
+      // A new passkey ends every other session on the account (review M6).
+      await sess.endOtherSessions(s.accountId!, s.id);
       if (had) {
         const email = await ops.accountEmail(s.accountId!, 'security-notice');
         if (email) {
@@ -1414,18 +1464,53 @@ in on this device and lets you approve what is waiting.</p>
       const s = await requireSession(req, reply);
       if (!s) return;
       const b: any = req.body ?? {};
-      if (b.adult !== 'yes' || b.consent !== 'yes') {
-        return html(reply, home.consentPage('Tick both to open your account.'), 400);
+      if (b.adult !== 'yes' || b.consent !== 'yes' || b.terms !== 'yes') {
+        return html(reply, home.consentPage('Tick all three to open your account.'), 400);
       }
       const a: any = await getAccount(s.accountId!);
       if (!(await holdsCredential(s.accountId!, a))) return reply.redirect('/secure', 303);
       if (a.status === 'pending') {
-        await ops.activateAccountWithConsent(s.accountId!, home.CONSENT_STATEMENT);
+        await ops.activateAccountWithConsent(s.accountId!, home.CONSENT_STATEMENT, {
+          version: TERMS_VERSION,
+          statement: TERMS_STATEMENT,
+        });
       }
       // nextStep rather than a hard-coded target: the onboarding question sits
       // between here and authorising an agent, and a first-time person passes
       // it whichever way they arrived.
       return reply.redirect(await nextStep(s.accountId!, s), 303);
+    });
+
+    // ------------------------------------------------------------------
+    // The terms, asked once of an account that agreed to an older version or
+    // to none (counter/terms.ts). nextStep sends a person here after signing
+    // in, and the main page and an assistant's authorisation both wait on it.
+    // ------------------------------------------------------------------
+    counter.get('/terms-update', async (req, reply) => {
+      const s = await requireSession(req, reply);
+      if (!s) return;
+      const a: any = await getAccount(s.accountId!);
+      if (!(await holdsCredential(s.accountId!, a)) || a.status === 'pending' || !a.onboarded_at || termsCurrent(a)) {
+        return reply.redirect(await nextStep(s.accountId!, s), 303);
+      }
+      return html(reply, home.termsUpdatePage());
+    });
+
+    counter.post('/terms-update', async (req, reply) => {
+      const s = await requireSession(req, reply);
+      if (!s) return;
+      const a: any = await getAccount(s.accountId!);
+      if (!(await holdsCredential(s.accountId!, a)) || a.status === 'pending' || !a.onboarded_at) {
+        return reply.redirect(await nextStep(s.accountId!, s), 303);
+      }
+      const b: any = req.body ?? {};
+      if (b.terms !== 'yes') {
+        return html(reply, home.termsUpdatePage('Tick the box to carry on.'), 400);
+      }
+      if (!termsCurrent(a)) {
+        await ops.acceptTerms(s.accountId!, { version: TERMS_VERSION, statement: TERMS_STATEMENT });
+      }
+      return reply.redirect(await afterSignIn(req, reply, s.accountId!, s), 303);
     });
 
     // ------------------------------------------------------------------
@@ -2136,6 +2221,8 @@ in on this device and lets you approve what is waiting.</p>
       if (row.action === 'offer-send') {
         const m = await getMatch(row.ref_id);
         if (!m || m.state !== 'open') return { error: 'This match is no longer open.' };
+        // Still in line: nothing to send a figure on yet (review M5).
+        if (m.live === false) return { error: "You're in line for this one. A figure can go once it's your turn." };
         let side: 'want' | 'have';
         try {
           side = sideOf(m, accountId);
@@ -4427,7 +4514,7 @@ this time, and nothing has moved. Try sending it again from the settlement page.
       cardId: string,
       sess0: Session,
     ): Promise<home.CardNumbersView | undefined> => {
-      const cards = await ops.ledgerCards(cfg, accountId);
+      const cards = UUID_RE.test(cardId) ? await ops.ledgerCards(cfg, accountId, { cardId }) : [];
       const c = cards.find((x) => x.id === cardId);
       if (!c) return undefined;
       const neg = await readNegotiation(accountId, cardId, { purpose: 'counter-numbers-view' });
@@ -4750,8 +4837,9 @@ this time, and nothing has moved. Try sending it again from the settlement page.
     counter.get('/ledger/:id/withdraw', async (req, reply) => {
       const s = await requireSession(req, reply);
       if (!s) return;
-      const cards = await ops.ledgerCards(cfg, s.accountId!);
-      const c = cards.find((x) => x.id === String((req.params as any).id));
+      const wanted = String((req.params as any).id);
+      const cards = UUID_RE.test(wanted) ? await ops.ledgerCards(cfg, s.accountId!, { cardId: wanted }) : [];
+      const c = cards.find((x) => x.id === wanted);
       if (!c) return html(reply, pages.messagePage('Not found', `<p>${NOT_ON_LIST}</p>`), 404);
       const st = ledgerState(c);
       if (st === 'taken down' || st === 'lapsed') return reply.redirect('/ledger', 303);
@@ -5417,6 +5505,7 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
     counter.post('/reverify/verify', async (req, reply) => {
       const s = await requireSession(req, reply);
       if (!s) return;
+      if (await codeChecksSpent(req)) return tooManyCodeChecks(reply);
       const b: any = req.body ?? {};
       const result = await verifyByCode(cfg, String(b.verification_id ?? ''), String(b.code ?? ''));
       if (!result.ok) {
@@ -5432,7 +5521,7 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
       if (!a || (codeHashes.v2 !== a.email_hash_v2 && codeHashes.v1 !== a.email_hash)) {
         return html(reply, pages.messagePage('Wrong account', '<p>That code belongs to a different address.</p>'), 403);
       }
-      await ops.clearEmailUnreachable(s.accountId!);
+      await ops.clearEmailUnreachable(s.accountId!, result.email!);
       return reply.redirect('/', 303);
     });
 
@@ -5458,7 +5547,7 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
       if (!ctx?.client_id) {
         return html(reply, pages.messagePage('Nothing to authorise', '<p>There is no assistant waiting to be connected. Ask your assistant to connect again.</p>'));
       }
-      const v = await validateAuthorizeRequest(ctx);
+      const v = await validateAuthorizeRequest(ctx, cfg.publicOrigin);
       if (v.error) {
         return reply.code(400).type('text/plain').send(`invalid authorization request: ${v.error}`);
       }
@@ -5477,7 +5566,9 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
       await sess.setOauthCtx(s.id, ctx);
       if (!s.accountId) return reply.redirect('/login', 303);
       const a: any = await getAccount(s.accountId);
-      if (!(await holdsCredential(s.accountId, a)) || a.status === 'pending') {
+      // Onboarded accounts only for the terms: one that has not answered the
+      // first question yet goes there first, as it always did.
+      if (!(await holdsCredential(s.accountId, a)) || a.status === 'pending' || (a.onboarded_at && !termsCurrent(a))) {
         return reply.redirect(await nextStep(s.accountId, s as Session), 303);
       }
       (reply as any).osbFormActionExtra = formActionSource(ctx.redirect_uri);
@@ -5486,7 +5577,7 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
         pages.authorizePage(
           v.client!.client_name,
           '/authorize',
-          {},
+          { request: oauthRequestDigest(ctx) },
           v.client!.client_id,
           await ceremonyFor(s.accountId, sess.isStronglyElevated(s as Session), a),
           ctx.redirect_uri,
@@ -5501,14 +5592,32 @@ Turn anything back on any time in <a href="/settings">settings</a>.</p>`,
       if (!ctx?.client_id) {
         return html(reply, pages.messagePage('Nothing to authorise', '<p>There is no assistant waiting to be connected. Ask your assistant to connect again.</p>'), 400);
       }
-      const v = await validateAuthorizeRequest(ctx);
+      const v = await validateAuthorizeRequest(ctx, cfg.publicOrigin);
       if (v.error) {
         return reply.code(400).type('text/plain').send(`invalid authorization request: ${v.error}`);
+      }
+      // THE PRESS IS FOR THE ASSISTANT THE PAGE SHOWED. The pending request
+      // lives on the session, and any page the person visits can replace it
+      // by sending their browser to /authorize with another app's details.
+      // The page carries a fingerprint of the request it showed; a press
+      // whose fingerprint no longer matches is refused, Authorise and Cancel
+      // alike, and the person starts again from their assistant.
+      if (String((req.body as any)?.request ?? '') !== oauthRequestDigest(ctx)) {
+        req.log.warn({ why: 'request-changed' }, 'authorize press refused');
+        return html(
+          reply,
+          pages.messagePage(
+            'This request has changed',
+            '<p>Another connection request replaced the one this page showed, so nothing was approved. Close this page and ask your assistant to connect again.</p>',
+          ),
+          409,
+        );
       }
       const a: any = await getAccount(s.accountId!);
       if (!a || a.status !== 'active') {
         return html(reply, pages.messagePage('Account not active', '<p>Finish opening your account first.</p>'), 403);
       }
+      if (a.onboarded_at && !termsCurrent(a)) return reply.redirect('/terms-update', 303);
       const target = new URL(ctx.redirect_uri);
       if (String((req.body as any)?.decision ?? '') !== 'approve') {
         await sess.setOauthCtx(s.id, null);

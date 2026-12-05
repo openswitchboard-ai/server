@@ -46,6 +46,8 @@ export interface PressOutcome {
   asked?: boolean;
   /** How many written lines the pressed page listed, where it listed any. */
   linesShown?: number;
+  /** The page's words as the person read them before pressing, for checks on its wording. */
+  page?: string;
 }
 
 /**
@@ -105,6 +107,7 @@ export async function pressOneQuestion(
     body: strip(await res.text()).slice(0, 300),
     asked: askBody.includes('name="first_name"'),
     ...(shown ? { linesShown: shown.split(',').length } : {}),
+    page: strip(askBody).slice(0, 4000),
   };
   pressLog.push({ accountId: actor.accountId, link, status: outcome.status, linesShown: outcome.linesShown ?? 0, at: Date.now() });
   return outcome;

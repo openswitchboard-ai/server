@@ -29,16 +29,14 @@
  * bytes into memory long enough to hash them and keeps neither the bytes nor
  * the hash (intake/checks/photoHashMatch.ts, since 18 September 2026).
  *
- * THE FILE IS STRIPPED BEFORE IT LEAVES THE DEVICE (16 September 2026). The
- * bytes never touching this service is also why this service cannot take the
- * GPS out of a photo, and a photo off a phone carries the coordinates of the
- * place it was taken. So the stripping happens in the one other place the bytes
- * exist: the sender's own browser, in counter/photoScrub.ts, which rebuilds the
- * file with every metadata block dropped, turns a sideways picture the right way
- * up first, and proves the result before an upload link is asked for. The
- * presign refuses anything that does not state it was stripped, which is a claim
- * the browser makes and this service cannot check — checking would mean holding
- * the image. What it buys is that a page that cannot strip gets no URL.
+ * THE FILE IS STRIPPED BEFORE IT LEAVES THE DEVICE (16 September 2026). A
+ * photo off a phone carries the coordinates of the place it was taken, so the
+ * sender's own browser strips it first, in counter/photoScrub.ts, which
+ * rebuilds the file with every metadata block dropped, turns a sideways picture
+ * the right way up, and proves the result before an upload link is asked for.
+ * The presign refuses anything that does not state it was stripped. That claim
+ * comes from the browser, so on its own it proves nothing; the server's own
+ * strip, below, is the one that counts.
  *
  * AND THE SERVER STRIPS IT AGAIN, AND THAT IS THE ONE THAT COUNTS (28 September
  * 2026 review). The browser's claim is a boolean anybody can send, so it is now
@@ -300,6 +298,14 @@ export async function stripPhotoInPlace(
  * declared format with nothing but the pixels. Refuses bytes that are not the
  * format they claim.
  */
+/**
+ * The most pixels a photo may decode to (review L7, 4 December 2026): fifty
+ * million, about an 8,000 by 6,000 picture, well past any phone camera.
+ * sharp's own default (about 268 million) let a crafted file of a few hundred
+ * kilobytes ask for gigabytes once rotated, and take a task down.
+ */
+export const PHOTO_MAX_PIXELS = 50_000_000;
+
 export async function reencodeWithoutMetadata(
   input: Buffer,
   format: 'jpeg' | 'png' | 'webp',
@@ -309,13 +315,13 @@ export async function reencodeWithoutMetadata(
   const { default: sharp } = await import('sharp');
   let actual: string | undefined;
   try {
-    actual = (await sharp(input).metadata()).format;
+    actual = (await sharp(input, { limitInputPixels: PHOTO_MAX_PIXELS }).metadata()).format;
   } catch {
     throw validation(PHOTO_UNREADABLE);
   }
   if (actual !== format) throw validation(PHOTO_NOT_AS_DECLARED);
   try {
-    const upright = sharp(input).rotate();
+    const upright = sharp(input, { limitInputPixels: PHOTO_MAX_PIXELS }).rotate();
     const encoded =
       format === 'jpeg'
         ? upright.jpeg({ quality: 90, mozjpeg: true })
@@ -360,9 +366,10 @@ export async function presignPhotoUpload(
   // NO URL FOR A PAGE THAT CANNOT CLEAN THE FILE. The stripping happens in the
   // sender's browser (counter/photoScrub.ts) because that is the only place the
   // bytes exist that is not this service, and the shipped page can only say this
-  // after its own second pass came back with nothing left to remove. The check
-  // itself, and the long account of why the server cannot make the claim for
-  // the browser, are in intake/checks/photoMetadata.ts — everything a person
+  // after its own second pass came back with nothing left to remove. It is a
+  // hint: the server strips the bytes itself at the send press
+  // (markPhotoSent), and that strip is the one that counts. The check itself
+  // is in intake/checks/photoMetadata.ts — everything a person
   // hands over is asked of the one pipe (docs/trust-and-safety.md). The claim
   // arrives as a string at the door because a claim is all it is.
   const intake = await runIntake(cfg, {
@@ -529,6 +536,37 @@ export async function markPhotoSent(
       reason_code: 'object-not-as-declared',
     });
     throw validation(PHOTO_NOT_AS_DECLARED);
+  }
+  // THE LINE BESIDE IT IS READ AS A MESSAGE IS (review M3, 4 December 2026).
+  // checkCaption only looked for a figure and an address; a grooming or
+  // threatening line beside a photo went through unread and left no record
+  // for a later report. It goes through the same door an offer's note does:
+  // a refusal stops the photo, a flag opens a review and the photo still goes.
+  // Read before the picture, so a refused line costs no photo screen.
+  if (caption) {
+    const sides = await getPool().query(
+      'SELECT account_want, account_have FROM matches WHERE id = $1',
+      [matchId],
+    );
+    const m = sides.rows[0];
+    const said = await runIntake(cfg, {
+      door: 'offer_words',
+      sender_account: accountId,
+      recipient_account: m ? (m.account_want === accountId ? m.account_have : m.account_want) : undefined,
+      match_id: matchId,
+      text: caption,
+    });
+    if (said.outcome === 'refuse') {
+      photoLog('conversation-photo-not-relayed', {
+        channel_id: row.channel_id,
+        outcome: 'refuse',
+        reason_code: `caption:${said.reason_code ?? 'unknown'}`,
+      });
+      const { refusalWords } = await import('./channel.js');
+      throw validation(
+        (await refusalWords(accountId, said.reason_code, said.plain_words)) ?? 'the line beside that photo can\'t go.',
+      );
+    }
   }
   // THE SERVER STRIPS IT, before anything looks at it, and records that it did.
   // Every attempt strips again: the bytes under the key are whatever is there

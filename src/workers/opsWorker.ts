@@ -36,6 +36,7 @@ import {
   runDigestTick,
   runRenewalTick,
   runSummonsBatch,
+  TickFailure,
   type TickPass,
   sendChannelWaitingNudge,
 } from '../email/digestEngine.js';
@@ -136,6 +137,37 @@ export function startVisibilityHeartbeat(
   }, everyMs);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+/** How many times a page with failed accounts is tried again on its own. */
+export const PAGE_RETRIES = 3;
+
+/**
+ * Try one page of a paged tick again, on its own (review M20, 4 December
+ * 2026). The retry carries the same cursor and `page_retry`, so it sends to
+ * the accounts on that page only (the ones that already got theirs are held
+ * back by their dedupe keys) and never queues the next page, which the first
+ * pass already did. Five minutes apart, three times, then it is logged and
+ * left: those accounts are tried again on the next tick.
+ */
+async function pageRetry(
+  cfg: Config,
+  body: any,
+  log: (msg: string, extra?: any) => void,
+  op: string,
+): Promise<void> {
+  const tries = Number(body.page_retry ?? 0);
+  if (tries >= PAGE_RETRIES) {
+    log(`${op}: page still failing after ${PAGE_RETRIES} retries; left for the next tick`, { tries });
+    return;
+  }
+  await sqs.send(
+    new SendMessageCommand({
+      QueueUrl: cfg.opsQueueUrl,
+      DelaySeconds: 300,
+      MessageBody: JSON.stringify({ ...body, page_retry: tries + 1 }),
+    }),
+  );
 }
 
 export function startOpsWorker(cfg: Config, log: (msg: string, extra?: any) => void) {
@@ -494,26 +526,38 @@ export function startOpsWorker(cfg: Config, log: (msg: string, extra?: any) => v
                   const cadence = body.cadence === 'weekly' ? 'weekly' : 'daily';
                   let summons: TickPass | undefined, digests: TickPass | undefined;
                   let failed: unknown;
+                  // Accounts that failed on a page that otherwise finished
+                  // (review M20): the next page still goes, and this page is
+                  // tried again on its own (pageRetry below).
+                  let someFailed = false;
                   const doSummons = !body.after || body.after.summons !== null;
                   const doDigests = !body.after || body.after.digests !== null;
                   try {
                     if (doSummons) summons = await runSummonsBatch(cfg, cadence, body.after?.summons);
                   } catch (e) {
-                    failed = e;
+                    if (e instanceof TickFailure) {
+                      summons = e.pass;
+                      someFailed = true;
+                    } else failed = e;
                   }
                   try {
                     if (doDigests) digests = await runDigestTick(cfg, cadence, body.after?.digests);
                   } catch (e) {
-                    failed ??= e;
+                    if (e instanceof TickFailure) {
+                      digests = e.pass;
+                      someFailed = true;
+                    } else failed ??= e;
                   }
                   log('email-digest-tick: pass done', {
                     cadence,
                     summons: summons?.sent,
                     digests: digests?.sent,
                     more: !!(summons?.next || digests?.next),
+                    some_failed: someFailed,
                   });
                   if (failed) throw failed;
-                  if (summons?.next || digests?.next) {
+                  if (someFailed) await pageRetry(cfg, body, log, 'email-digest-tick');
+                  if (!body.page_retry && (summons?.next || digests?.next)) {
                     await sqs.send(
                       new SendMessageCommand({
                         QueueUrl: cfg.opsQueueUrl,
@@ -535,9 +579,18 @@ export function startOpsWorker(cfg: Config, log: (msg: string, extra?: any) => v
                   // Daily sweep; a renewal email lands once, 7 days before a
                   // card batch expires (see digestEngine.runRenewalTick).
                   // Paged like the digest tick above, for the same reasons.
-                  const r = await runRenewalTick(cfg, body.after);
+                  let r: TickPass;
+                  try {
+                    r = await runRenewalTick(cfg, body.after);
+                  } catch (e) {
+                    // Some accounts failed on a page that finished (review
+                    // M20): carry on, and try this page again on its own.
+                    if (!(e instanceof TickFailure)) throw e;
+                    r = e.pass;
+                    await pageRetry(cfg, body, log, 'email-renewal-tick');
+                  }
                   if (r.sent > 0) log('email-renewal-tick: renewal emails sent', { count: r.sent });
-                  if (r.next) {
+                  if (!body.page_retry && r.next) {
                     await sqs.send(
                       new SendMessageCommand({
                         QueueUrl: cfg.opsQueueUrl,

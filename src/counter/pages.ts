@@ -28,6 +28,7 @@
  * stacks below fall back to the reader's own system faces, which cost a
  * round trip to nobody.
  */
+import { PIN_MASK_JS } from './pinMask.js';
 import { MANDATE_NOTE_MAX } from '../domain/negotiation.js';
 import { PHOTO_SCRUB_JS } from './photoScrub.js';
 import { isMoneyAction } from './credentials.js';
@@ -44,10 +45,10 @@ export const PATCH_HEADER_URL = '/assets/patch.png';
 export const PATCH_FAVICON_URL = '/assets/favicon.png';
 
 const CSS = `
-  /* PIN boxes show their digits. Safari treats any masked box (type=password
-     or -webkit-text-security) as a password: it offers to invent one and asks
-     to save it on submit. A six-digit PIN typed on your own device is shown,
-     the way a bank app shows it. */
+  /* PIN boxes are plain text boxes. Safari treats any masked box
+     (type=password or -webkit-text-security) as a password, offers to invent
+     one and asks to save it on submit. The dots come from a script
+     (pinMask.ts), which keeps the digits out of the box. */
   .pinbox{letter-spacing:.3em;font-variant-numeric:tabular-nums;}
   /* The attribute must win over any display rule below, or a hidden button shows. */
   [hidden]{display:none!important;}
@@ -404,7 +405,7 @@ ${body}
 </main>
 <footer>openswitchboard.ai</footer>
 </div>
-${opts.sealed ? '' : `${LOCAL_TIME_SCRIPT}${SUBMIT_ONCE_SCRIPT}${IN_PLACE_SCRIPT}`}</body></html>`;
+${opts.sealed ? '' : `${LOCAL_TIME_SCRIPT}${SUBMIT_ONCE_SCRIPT}${IN_PLACE_SCRIPT}<script>${PIN_MASK_JS}</script>`}</body></html>`;
 }
 
 export const errBox = (msg?: string) =>
@@ -703,7 +704,7 @@ document.addEventListener('click', async function(ev){
     ? btn.nextElementSibling : null;
   // The PIN box is the only field a passkey replaces; everything else on the
   // form still has to be filled in before a ceremony is worth running.
-  var pins = form.querySelectorAll('input[name="pin"]');
+  var pins = form.querySelectorAll('input[name="pin"],input.pinbox');
   for (var i=0;i<pins.length;i++) pins[i].removeAttribute('required');
   if (form.reportValidity && !form.reportValidity()) return;
   btn.disabled = true;
@@ -980,6 +981,9 @@ ${detail ? `<span class="nav-d">${esc(detail)}</span>` : ''}
 <span class="nav-d">Six or more digits you type.</span></a>
 </div>
 <p class="small muted">Lost both? A code we email you signs you back in.</p>
+<h2>Signed in somewhere else?</h2>
+<p class="small muted">Signs out every other browser and device on this account. This one stays signed in.</p>
+<form method="POST" action="/security/sign-out-others"><button type="submit" class="secondary">Sign out everywhere else</button></form>
 ${receivers}
 <a class="btn secondary" href="/">Back</a>`);
 }
@@ -1108,7 +1112,7 @@ const IN_PLACE_SCRIPT = `<script>
       var p=document.getElementById('page');var box=p&&p.querySelector('.err[role="alert"]');
       if(!box){box=document.createElement('div');box.className='err';box.setAttribute('role','alert');f.parentNode.insertBefore(box,f);}
       box.textContent=msg;
-      var pins=f.querySelectorAll('input.pinbox');for(var k=0;k<pins.length;k++)pins[k].value='';
+      var pins=f.querySelectorAll('input.pinbox');for(var k=0;k<pins.length;k++){if(window.osbPinClear)window.osbPinClear(pins[k]);else pins[k].value='';}
       for(var i=0;i<btns.length;i++)btns[i].disabled=false;
     }
     fetch(f.action,{method:'POST',body:new URLSearchParams(fd),credentials:'same-origin',headers:{'accept':'text/html'}})
@@ -1178,6 +1182,23 @@ export function linkDeadPage(reason: 'used' | 'expired' | 'invalid'): string {
   return layout(title, `${text}
 <p>${esc(FRESH_LINK_ON_MAIN_PAGE)}</p>
 <a class="btn secondary" href="/">Go to your main page</a>`);
+}
+
+/**
+ * The emailed sign-in link lands here, and only the button signs in (review
+ * M19, 4 December 2026). Mail scanners open every link in a message; when a
+ * plain visit signed in, the scanner used the link up and the person was told
+ * "already used". The button posts the link back from this page, so a visit
+ * spends nothing, and another site cannot sign a browser into its own account.
+ */
+export function linkSignInPage(token: string): string {
+  return layout('Sign in', `<h1>Sign in.</h1>
+<p class="lead">Press the button to finish signing in.</p>
+<form method="POST" action="/verify/link">
+  <input type="hidden" name="t" value="${esc(token)}">
+  <button type="submit">Sign in</button>
+</form>
+<p class="small muted">If you didn't ask to sign in, close this page. Nothing happens unless you press the button.</p>`);
 }
 
 /**

@@ -5,11 +5,14 @@ import * as db from '../../src/db.js';
 const cfg: any = { bedrockModelId: 'unused-in-these-tests' };
 
 describe('screening free-text collection', () => {
-  it('collects only author-controlled string attribute values', () => {
+  it('reads every detail, whatever its value, because the name is words too (review M4)', () => {
     const texts = collectFreeText({
       attributes: { condition: 'good', model: 'Trek Marlin 5', year: 2019, tubeless: true },
     } as any);
-    expect(texts).toEqual(['condition: good', 'model: Trek Marlin 5']);
+    expect(texts).toEqual(['condition: good', 'model: Trek Marlin 5', 'year: 2019', 'tubeless: true']);
+    expect(collectFreeText({ attributes: { call_me_on_zero_four_one_two: true } } as any)).toEqual([
+      'call_me_on_zero_four_one_two: true',
+    ]);
   });
 });
 
@@ -26,7 +29,7 @@ describe('screening deterministic deny-list branch', () => {
   it('passes a clean card with no free text without needing the model', async () => {
     const verdict = await screenCard(cfg, {
       category: 'goods.bicycle.mountain',
-      attributes: { year: 2019 },
+      attributes: {},
     } as any);
     expect(verdict.pass).toBe(true);
   });

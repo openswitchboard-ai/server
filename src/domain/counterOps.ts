@@ -5,7 +5,7 @@
  */
 import { getPool } from '../db.js';
 import { decryptFields, encryptField, generateAccountDataKey, writeConsentEvent } from '../crypto.js';
-import { emailHashes, getAccount } from './accounts.js';
+import { emailHash, emailHashes, emailLimitHash, getAccount } from './accounts.js';
 import { describeStoredGeo, describeStoredReach, reachOfGeo } from '../geo/normalise.js';
 import { countryNameOf } from '../geo/gazetteer.js';
 import type { Config } from '../config.js';
@@ -58,25 +58,51 @@ export async function markOnboarded(accountId: string): Promise<void> {
 }
 
 /**
- * The registration consent step: 18+ assertion + the consent statement.
- * WORM event first; only then does the account go live.
- * Returns the WORM object key.
+ * The registration consent step: 18+ assertion, the consent statement and
+ * the terms (counter/terms.ts). WORM event first; only then does the account
+ * go live. Returns the WORM object key.
  */
 export async function activateAccountWithConsent(
   accountId: string,
   consentStatement: string,
+  terms: { version: string; statement: string },
 ): Promise<string> {
   const key = await writeConsentEvent({
     event: 'registration-consent',
     account_id: accountId,
     adult_asserted: true,
     consent_statement: consentStatement,
+    terms_version: terms.version,
+    terms_statement: terms.statement,
     recorded_via: 'counter',
   });
   await getPool().query(
-    `UPDATE accounts SET status = 'active', adult_asserted_at = now(), consented_at = now()
+    `UPDATE accounts SET status = 'active', adult_asserted_at = now(), consented_at = now(),
+       terms_version = $2, terms_accepted_at = now()
      WHERE id = $1 AND status = 'pending'`,
-    [accountId],
+    [accountId, terms.version],
+  );
+  return key;
+}
+
+/**
+ * An existing account agreeing to the terms as they stand now
+ * (counter/terms.ts). WORM event first, then the stamp the pages read.
+ */
+export async function acceptTerms(
+  accountId: string,
+  terms: { version: string; statement: string },
+): Promise<string> {
+  const key = await writeConsentEvent({
+    event: 'terms-acceptance',
+    account_id: accountId,
+    terms_version: terms.version,
+    terms_statement: terms.statement,
+    recorded_via: 'counter',
+  });
+  await getPool().query(
+    'UPDATE accounts SET terms_version = $2, terms_accepted_at = now() WHERE id = $1',
+    [accountId, terms.version],
   );
   return key;
 }
@@ -217,10 +243,31 @@ export async function resumeNonTransactionalEmail(accountId: string): Promise<vo
     `UPDATE accounts SET email_complaint_suppressed_at = NULL WHERE id = $1`,
     [accountId],
   );
+  // The address list too (review M8): the page says email is back on.
+  const email = await accountEmail(accountId, 'email-suppression-lift');
+  if (email) await liftAddressSuppression(email, 'complaint');
 }
 
-/** Address re-verified at the counter after a hard bounce. */
-export async function clearEmailUnreachable(accountId: string): Promise<void> {
+/**
+ * Take the account holder's own address off the suppression list (review M8).
+ * Both spellings: the exact address (rows from before December 2026) and the
+ * inbox (review M7). Only the reason the counter press answers: re-verifying
+ * shows the address takes mail, and turning email back on is consent again.
+ */
+export async function liftAddressSuppression(
+  email: string,
+  reason: 'bounce' | 'complaint',
+): Promise<void> {
+  await getPool().query(
+    `DELETE FROM email_suppressions WHERE email_hash = ANY($1::text[]) AND reason = $2`,
+    [[emailHash(email), emailLimitHash(email)], reason],
+  );
+}
+
+/** Address re-verified at the counter after a hard bounce. `email` is the
+ *  address the code just went to, which the route has checked is this
+ *  account's own. */
+export async function clearEmailUnreachable(accountId: string, email?: string): Promise<void> {
   await writeConsentEvent({
     event: 'email-reverified',
     account_id: accountId,
@@ -229,6 +276,7 @@ export async function clearEmailUnreachable(accountId: string): Promise<void> {
   await getPool().query(`UPDATE accounts SET email_unreachable_at = NULL WHERE id = $1`, [
     accountId,
   ]);
+  if (email) await liftAddressSuppression(email, 'bounce');
 }
 
 /**
@@ -370,17 +418,35 @@ export function reachFromOwnPlace(geo: any, country: string | null | undefined, 
   return hasPlace ? `${km} of ${describeStoredGeo(geo)}` : km;
 }
 
-export async function ledgerCards(cfg: Config, accountId: string): Promise<LedgerCard[]> {
+export async function ledgerCards(
+  cfg: Config,
+  accountId: string,
+  opts: { cardId?: string } = {},
+): Promise<LedgerCard[]> {
   const pool = getPool();
   const account = await getAccount(accountId);
   if (!account) return [];
-  const r = await pool.query(
-    `SELECT c.*, (SELECT count(*)::int FROM matches m
-                   WHERE (m.card_want = c.id OR m.card_have = c.id)
-                     AND ${SURFACED_SQL}) AS match_count
-     FROM cards c WHERE c.account_id = $1 ORDER BY c.created_at DESC LIMIT 100`,
-    [accountId],
-  );
+  // ORDINARY POSTINGS FIRST, THEN LIST ITEMS (review M16, 4 December 2026).
+  // The page holds a hundred, newest first, and a collector's list of a
+  // hundred cards pushed every ordinary want off it. And one posting asked for
+  // by id is looked up by id, so its numbers and take-down pages never say
+  // "not on your list" about something that is.
+  const r = opts.cardId
+    ? await pool.query(
+        `SELECT c.*, (SELECT count(*)::int FROM matches m
+                       WHERE (m.card_want = c.id OR m.card_have = c.id)
+                         AND ${SURFACED_SQL}) AS match_count
+         FROM cards c WHERE c.account_id = $1 AND c.id = $2`,
+        [accountId, opts.cardId],
+      )
+    : await pool.query(
+        `SELECT c.*, (SELECT count(*)::int FROM matches m
+                       WHERE (m.card_want = c.id OR m.card_have = c.id)
+                         AND ${SURFACED_SQL}) AS match_count
+         FROM cards c WHERE c.account_id = $1
+         ORDER BY (c.list_id IS NOT NULL), c.created_at DESC LIMIT 100`,
+        [accountId],
+      );
   // One decrypt OPERATION (one WORM audit line) for the whole ledger view.
   const encrypted: Record<string, Buffer> = {};
   for (const row of r.rows) if (row.price_enc) encrypted[row.id] = row.price_enc;

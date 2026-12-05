@@ -106,6 +106,12 @@ async function main() {
     await app.close();
     process.exit(0);
   };
+  // A promise nobody awaited that fails is logged, not left silent (review
+  // M21). Node's default would end the task on it; a line in the log and the
+  // task carrying on is what every other failure here does.
+  process.on('unhandledRejection', (reason: any) => {
+    app.log.error({ err: String(reason?.message ?? reason).slice(0, 300), code: reason?.code }, 'unhandled rejection');
+  });
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
 

@@ -24,7 +24,7 @@
 import { DeleteMessageCommand, ReceiveMessageCommand } from '@aws-sdk/client-sqs';
 import { sqs } from '../aws.js';
 import { getPool } from '../db.js';
-import { emailHash, emailHashes } from '../domain/accounts.js';
+import { emailHash, emailHashes, emailLimitHash } from '../domain/accounts.js';
 import { verifySnsSignature } from '../email/snsSignature.js';
 import type { Config } from '../config.js';
 
@@ -102,14 +102,15 @@ async function isOurMessage(messageId: string): Promise<boolean> {
 
 /**
  * The address goes on the global suppression list, whether or not an account
- * answers to it. Keyed on the hash, with the reason, and never overwritten: the
- * first thing that went wrong is the one on record.
+ * answers to it. Keyed on the inbox (review M7: every +tag spelling of it), with
+ * the reason, and never overwritten: the first thing that went wrong is the one
+ * on record. The account holder lifts it at the counter (counterOps.ts).
  */
 async function suppressAddress(email: string, reason: 'bounce' | 'complaint'): Promise<void> {
   await getPool().query(
     `INSERT INTO email_suppressions (email_hash, reason) VALUES ($1, $2)
      ON CONFLICT (email_hash) DO NOTHING`,
-    [emailHash(email), reason],
+    [emailLimitHash(email), reason],
   );
 }
 

@@ -59,6 +59,14 @@ export const MAX_SLOTS = 10;
 /** How long a live slot has to show movement before it lapses (minutes). */
 export const SLOT_MINUTES_DEFAULT = 24 * 60;
 export const SLOT_MINUTES_URGENT = 120; // urgency 'today'
+/**
+ * An introduction whose conversation is open has a week (review M14,
+ * 4 December 2026). Two people who are talking go quiet for a day while they
+ * arrange a meetup, and came back to find it ended and their last messages
+ * gone. A week still frees the slot for whoever is in line behind a
+ * conversation that has really stopped.
+ */
+export const SLOT_MINUTES_CONVERSATION = 7 * 24 * 60;
 
 /** How long a best-offer gathering window stays open (minutes). */
 export const GATHER_MINUTES_DEFAULT = 24 * 60;
@@ -470,14 +478,15 @@ export async function dueToLapse(limit = 200): Promise<string[]> {
         AND NOT EXISTS (SELECT 1 FROM offers o
                          WHERE o.match_id = m.id AND o.state = 'accepted-by-human')
         AND m.last_movement_at < now() - make_interval(mins =>
-              CASE WHEN w.urgency = 'today' OR h.urgency = 'today' THEN $1::int
+              CASE WHEN m.opened_at IS NOT NULL THEN $3::int
+                   WHEN w.urgency = 'today' OR h.urgency = 'today' THEN $1::int
                    ELSE $2::int END)
         -- A gathering window runs on its own clock; the slot clock waits.
         AND NOT (h.sale = 'best-offer' AND h.gather_until IS NOT NULL
                  AND h.gather_until > now() AND h.gather_closed_at IS NULL)
       ORDER BY m.last_movement_at ASC
       LIMIT ${Number(limit) || 200}`,
-    [SLOT_MINUTES_URGENT, SLOT_MINUTES_DEFAULT],
+    [SLOT_MINUTES_URGENT, SLOT_MINUTES_DEFAULT, SLOT_MINUTES_CONVERSATION],
   );
   return (r.rows as { id: string }[]).map((x) => x.id);
 }
