@@ -21,10 +21,10 @@
  *              the whole so that what was handed over can be shown later to be
  *              what was handed over.
  */
-import { createHash, type KeyObject } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fingerprintOf, open, privateKeyFromRaw, zeroize } from './keys.js';
+import { fingerprintOf, open, privateKeyFromRaw, zeroize, type SafetyKey } from './keys.js';
 import { combine, split, type Share } from './shamir.js';
 
 export const SHARES = 3;
@@ -51,6 +51,7 @@ export function shareFile(share: Share, fingerprint: string): string {
     'version: 1',
     `scheme: shamir-gf256 ${THRESHOLD}-of-${SHARES}`,
     `fingerprint: ${fingerprint}`,
+    `key: ${share.y.length === 96 ? 'x25519 + ml-kem-768 (v2, post-quantum hybrid)' : 'x25519 (v1)'}`,
     `index: ${share.index}`,
     `checksum: ${checksum}`,
     `share: ${hex}`,
@@ -97,7 +98,7 @@ export function splitPrivateKey(privateRaw: Uint8Array): Share[] {
  * perfectly happily into something that is not a key at all, and the failure
  * would show up later as "nothing decrypts" rather than as the mistake it is.
  */
-export function privateKeyFromShares(shares: ParsedShare[]): KeyObject {
+export function privateKeyFromShares(shares: ParsedShare[]): SafetyKey {
   if (shares.length < THRESHOLD) throw new Error(`${THRESHOLD} shares are needed`);
   const fp = shares[0]!.fingerprint;
   for (const s of shares) {
@@ -175,7 +176,7 @@ const iso = (d: Date | null): string | null => (d ? new Date(d).toISOString() : 
  */
 export async function exportBundle(opts: {
   rows: LedgerRow[];
-  privateKey: KeyObject;
+  privateKey: SafetyKey;
   outDir: string;
   query: ExportQuery;
   shareIndices: number[];

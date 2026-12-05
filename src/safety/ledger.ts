@@ -22,9 +22,9 @@
  *     module, on purpose. The only decrypt in the repository is the export
  *     ceremony, which takes two share files.
  */
-import { randomUUID, type KeyObject } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { getPool } from '../db.js';
-import { publicKeyFromPem, seal } from './keys.js';
+import { publicKeyFromPem, seal, type SafetyKey } from './keys.js';
 import { noLedger, type CheckResult, type IntakeItem, type Ledger, type Verdict } from '../intake/types.js';
 import type { Config } from '../config.js';
 import { SAFETY_REVIEW_REASON } from '../intake/checks/messageSafety.js';
@@ -102,7 +102,7 @@ export const INSERT_SQL = `INSERT INTO ledger_entries
  * and a review with the words taken out is not a review.
  */
 export function entryParams(
-  publicKey: KeyObject,
+  publicKey: SafetyKey,
   item: IntakeItem,
   verdict: Verdict,
 ): unknown[] {
@@ -126,7 +126,7 @@ export function entryParams(
 }
 
 /** The real ledger, over one public key and the pool. */
-export function ledgerFor(publicKey: KeyObject): Ledger {
+export function ledgerFor(publicKey: SafetyKey): Ledger {
   return {
     async recordVerdict(item: IntakeItem, verdict: Verdict): Promise<string | void> {
       try {
