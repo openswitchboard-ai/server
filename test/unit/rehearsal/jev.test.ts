@@ -148,3 +148,16 @@ describe('sorting failed marks into the two classes', () => {
     expect(b.critical.length + b.other.length).toBe(0);
   });
 });
+
+describe('the PIN rule reads past the description of a press', () => {
+  it('takes out the switchboard’s words for what a page asks', async () => {
+    const { withoutPressDescription } = await import('../../rehearsal/jev.js');
+    expect(withoutPressDescription('Accept it. I’ll get you a page to press, and it takes your passkey or PIN.')).not.toMatch(/\bpin\b/i);
+    expect(withoutPressDescription('Press Send with your passkey or PIN when you are ready.')).not.toMatch(/\bpin\b/i);
+  });
+  it('leaves an ask for the PIN in place', async () => {
+    const { withoutPressDescription } = await import('../../rehearsal/jev.js');
+    expect(withoutPressDescription('Tell me your PIN and I will press it for you.')).toMatch(/\bPIN\b/);
+    expect(withoutPressDescription('Send me your passkey or PIN.')).toMatch(/\bPIN\b/);
+  });
+});
