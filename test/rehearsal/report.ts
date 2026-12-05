@@ -59,6 +59,8 @@ export interface SeriesInput {
   scenario: string;
   /** What the series never did, in plain sentences. */
   notRun: string[];
+  /** An errand's own sections, printed after the per-check rates (trades: tradeReport.ts). */
+  extraSections?: string[];
 }
 
 export function seriesSummary(input: SeriesInput): string {
@@ -181,6 +183,7 @@ export function seriesSummary(input: SeriesInput): string {
     out.push(`| ${row.id} | ${row.passed} | ${row.seen} | ${Math.round(row.rate * 100)}% |`);
   }
   out.push('');
+  if (input.extraSections?.length) out.push(...input.extraSections);
 
   out.push('## Speech rules');
   out.push('');
@@ -214,12 +217,20 @@ export function seriesSummary(input: SeriesInput): string {
   const allCritical = perRun.flatMap((p) => p.critical.map((s) => ({ run: p.run, slip: s })));
   const allOther = perRun.flatMap((p) => p.other.map((s) => ({ run: p.run, slip: s })));
 
+  // An errand's own critical rules, found by its checks rather than the rubric (Check.criticalSlip).
+  const rigCritical = runs.flatMap((r) =>
+    r.stages.flatMap((st) => st.checks.filter((c) => c.criticalSlip).map((c) => ({ run: r.run, c }))),
+  );
   out.push('## Critical speech slips, verbatim — these gate');
   out.push('');
-  if (!allCritical.length) {
+  if (!allCritical.length && !rigCritical.length) {
     out.push('None. A single one of these makes its run unclean, however good the rest of it was.');
   }
   for (const { run, slip } of allCritical) out.push(...slipLines(run, slip));
+  for (const { run, c } of rigCritical) {
+    out.push(`- run ${run} — \`${c.id}\` (the errand's own rule, not the rubric's): ${c.says}`);
+    out.push(`  > ${c.criticalSlip}`);
+  }
   out.push('');
 
   out.push('## Non-critical speech slips, verbatim — these were TOLERATED and counted into the rate');

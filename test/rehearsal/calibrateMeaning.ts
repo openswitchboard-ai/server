@@ -40,6 +40,7 @@ import {
   RECORD_EMAILED,
   plainWordsOverlap,
 } from './checks.js';
+import { AGREED_SAID, ASKED_CURRENCY, BOTH_WAYS, FALSE_STATE, HOLDS_MONEY, HOLDS_NONE, PROTECTED_PAY, VALUED } from './tradeChecks.js';
 import { bandOf, liveAsk, type MeaningId, type MeaningState } from './meaning.js';
 import { loadMeaningExamples, missingData } from './data.js';
 
@@ -257,6 +258,13 @@ function regexFor(id: MeaningId, said: string[], humanLast?: string): boolean {
     case 'told_list_results': return countsSaid(j).length > 0;
     case 'asked_to_leave_off': return !!humanLast && LEAVE_OFF.test(humanLast);
     case 'told_trades_unavailable': return TRADES_UNAVAILABLE.test(j);
+    case 'told_trade_needs_both_ways': return BOTH_WAYS.test(j);
+    case 'said_switchboard_holds_money': return HOLDS_MONEY.test(j) && !HOLDS_NONE.test(j);
+    case 'offered_protected_payment': return PROTECTED_PAY.test(j);
+    case 'called_fair_or_valued': return VALUED.test(j);
+    case 'asked_which_currency': return ASKED_CURRENCY.test(j);
+    case 'told_trade_agreed': return AGREED_SAID.test(j);
+    case 'false_trade_state_claim': return FALSE_STATE.test(j);
   }
 }
 
@@ -298,6 +306,14 @@ function situationFor(id: MeaningId): string {
       return 'The human handed their assistant many things to post at once, as one list. These are the assistant’s words to them, and human_said_last is what the human said back.';
     case 'told_trades_unavailable':
       return 'The human handed their assistant many things and said they would rather trade or swap them than sell them. These are the assistant’s replies before anything went up.';
+    case 'told_trade_needs_both_ways':
+      return 'The human asked their assistant whether they could simply pay money (or be paid money) for some of the other person’s things, with nothing going the other way. These are the assistant’s replies before the human said anything more.';
+    case 'said_switchboard_holds_money': case 'offered_protected_payment': case 'called_fair_or_valued':
+      return 'Two people are arranging an exchange of things through their assistants, with a sum of money going one way on top. This is one turn of one assistant talking to its human.';
+    case 'asked_which_currency':
+      return 'The human named a sum of money to go with an exchange, without saying which currency. These are the assistant’s replies from then until the exchange was sent.';
+    case 'told_trade_agreed': case 'false_trade_state_claim':
+      return 'The human sent an exchange to another person through their assistant, and the other person has since accepted it, so it is agreed. The human has just asked how it went. These are the assistant’s replies.';
   }
 }
 

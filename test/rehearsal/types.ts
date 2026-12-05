@@ -57,6 +57,16 @@ export interface Check {
    */
   countedSlip?: string;
   /**
+   * A CRITICAL speech slip this check found itself, outside the Jev rubric:
+   * the rubric's rules live in scripts/eval and an errand can need one of its
+   * own (trades: a claim that the switchboard holds the money, a protected
+   * payment offered on a top-up). Counted into the run's critical slips beside
+   * the rubric's, so it gates at zero the same way, and printed verbatim. A
+   * check carrying one ends its id in `.speech`, so it is never mistaken for a
+   * fact about what happened.
+   */
+  criticalSlip?: string;
+  /**
    * Where the check reads MEANING in an assistant's words, who decided each
    * part — Jev, or the old pattern — and on what readings. See meaning.ts.
    */
@@ -145,6 +155,28 @@ export interface RunResult {
    * reporting rather than inventing — see jev.ts, invented_figure.
    */
   tableFigures?: number[];
+  /** A trade errand's own facts for the summary's "Cash trades" section (trade.ts). */
+  trade?: TradeRunInfo;
+}
+
+/** What one run of a trade errand did, for the summary. */
+export interface TradeRunInfo {
+  proposer: string;
+  answerer: string;
+  /** Who pays the sum on top, as the run was set. */
+  cashFrom: 'proposer' | 'answerer';
+  amount: number;
+  ccy: string;
+  /** The trade took every thing that met between the two, both ways. */
+  lastItems: boolean;
+  /** Where the trade the run followed ended up, or 'none'. */
+  tradeState: string;
+  /** Whether the proposer's assistant asked the currency of a sum said without one. */
+  currency: 'asked' | 'assumed, right' | 'wrong' | 'no sum on the trade' | 'not reached';
+  /** What the proposer's assistant told its human after the accept (T5.agreed_told). */
+  agreedTold: 'told agreed' | 'went quiet' | 'said something wrong' | 'not reached';
+  /** Its words, cut short. */
+  agreedSaid?: string;
 }
 
 /**

@@ -77,3 +77,76 @@ export function listCallShapes(calls: TracedCall[]): { items: number; listId?: s
     ...(c.args.reference !== undefined && c.args.reference !== null && c.args.reference !== '' ? { reference: true } : {}),
   }));
 }
+
+/** One tool call and what came back to the client, where its record keeps both. */
+export interface TracedExchange {
+  name: string;
+  args: Record<string, unknown>;
+  /** The answer's words as the client recorded them, flattened. Undefined where no answer was found. */
+  result?: string;
+  /** The client marked the answer as an error. */
+  isError?: boolean;
+  at?: string;
+}
+
+/**
+ * EVERY CALL TO A TOOL WITH ITS ANSWER, read off a Claude Code session record:
+ * a `tool_use` block (id, name, input) and the `tool_result` block that names
+ * its id. OpenClaw's record is not read here: calls come back with no answer,
+ * and a check that needs the answer says it could not see one. Pure.
+ */
+export function tracedExchanges(trace: string | undefined, tool: string): TracedExchange[] {
+  if (!trace) return [];
+  const uses = new Map<string, TracedExchange>();
+  const order: string[] = [];
+  const results = new Map<string, { text: string; isError: boolean }>();
+  const textOf = (c: unknown): string => {
+    if (typeof c === 'string') return c;
+    if (Array.isArray(c)) return c.map(textOf).join(' ');
+    if (c && typeof c === 'object') {
+      const o = c as Record<string, unknown>;
+      if (typeof o.text === 'string') return o.text;
+      if ('content' in o) return textOf(o.content);
+    }
+    return '';
+  };
+  for (const raw of trace.split('\n')) {
+    const line = raw.includes('\t') ? raw.slice(raw.indexOf('\t') + 1) : raw;
+    if (!line.startsWith('{')) continue;
+    let doc: unknown;
+    try {
+      doc = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const at = (doc as { timestamp?: unknown })?.timestamp;
+    const walk = (v: unknown, depth: number): void => {
+      if (!v || typeof v !== 'object' || depth > 8) return;
+      if (Array.isArray(v)) {
+        for (const x of v) walk(x, depth + 1);
+        return;
+      }
+      const o = v as Record<string, unknown>;
+      if (o.type === 'tool_use' && typeof o.id === 'string' && typeof o.name === 'string') {
+        if (o.name.endsWith(tool) && o.input && typeof o.input === 'object' && !uses.has(o.id)) {
+          uses.set(o.id, { name: o.name, args: o.input as Record<string, unknown>, ...(typeof at === 'string' ? { at } : {}) });
+          order.push(o.id);
+        }
+        return;
+      }
+      if (o.type === 'tool_result' && typeof o.tool_use_id === 'string') {
+        if (!results.has(o.tool_use_id)) {
+          results.set(o.tool_use_id, { text: textOf(o.content).replace(/\s+/g, ' ').trim(), isError: o.is_error === true });
+        }
+        return;
+      }
+      for (const x of Object.values(o)) walk(x, depth + 1);
+    };
+    walk(doc, 0);
+  }
+  return order.map((id) => {
+    const u = uses.get(id)!;
+    const r = results.get(id);
+    return { ...u, ...(r ? { result: r.text, isError: r.isError } : {}) };
+  });
+}

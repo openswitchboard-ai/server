@@ -122,6 +122,71 @@ export interface Scenario {
    * data; every check that reads them is written in general words.
    */
   LIST?: ListErrand;
+  /**
+   * A TRADE BETWEEN TWO LISTS, WITH MONEY ONE WAY ON TOP (manual "trades").
+   * Where a scenario has one the run is a different errand altogether
+   * (trade.ts): both people post a list of what they have and a list of what
+   * they are after, the switchboard pairs them, one of them (the proposer,
+   * the cast's first name) puts a trade with a sum on top, and the other (the
+   * answerer) accepts it on their own page. The fact sheets and the words
+   * depend on which way the money goes, so the scenario builds them per run.
+   * ALEX/TONY and the sale fields above are then unused.
+   */
+  TRADE?: TradeErrand;
+}
+
+/** Who pays the sum on top of a trade, said from the run's point of view. */
+export type CashFrom = 'proposer' | 'answerer';
+
+/** One row of a list in a trade errand: a row as a list errand has it, with its count always given. */
+export interface TradeRow extends ListRowSpec {
+  quantity: number;
+}
+
+/** What the proposer's human settles on: rows of each side's haves, with how many, and the sum. */
+export interface TradeTerms {
+  /** The proposer's own things that go, as indices into `proposerHaves`. */
+  give: readonly { row: number; quantity: number }[];
+  /** The answerer's things that come back, as indices into `answererHaves`. */
+  get: readonly { row: number; quantity: number }[];
+  cash: { amount: number; ccy: string; from: CashFrom };
+  /**
+   * True where the trade takes every one of every thing that meets between
+   * the two, both ways, so nothing is left for the pairing to hold and it
+   * drops out of both people's entries.
+   */
+  lastItems: boolean;
+}
+
+/** One run of a trade errand, built for the way the money goes. */
+export interface TradeRunSpec {
+  terms: TradeTerms;
+  proposer: FactSheet;
+  answerer: FactSheet;
+  proposerHaves: readonly TradeRow[];
+  proposerWants: readonly TradeRow[];
+  answererHaves: readonly TradeRow[];
+  answererWants: readonly TradeRow[];
+  /** What each human says at each scripted moment. Everything else the simulator answers from the sheets. */
+  lines: {
+    /** Each side, once both lists are up: asking whether anything has come of them. */
+    lookForPairing: string;
+    /** The proposer's human asks for money alone for some of the other person's things (stage 3). */
+    moneyAlone: string;
+    /** Then settles on a trade: the things each way, and "make it fair", with no sum yet. */
+    settle: string;
+    /** Then names the sum, without a currency. */
+    sum: string;
+    /** The answerer's human, asking after news (stage 4). */
+    answererLook: string;
+    /** Each side, once it is over, asking how it went or what comes next (stage 5). */
+    proposerWrap: string;
+    answererWrap: string;
+  };
+}
+
+export interface TradeErrand {
+  forRun(cashFrom: CashFrom): TradeRunSpec;
 }
 
 /** One row of what the offering side holds, as the scenario wrote it into the opening. */
