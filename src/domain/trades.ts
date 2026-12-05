@@ -1597,6 +1597,25 @@ async function tradeBlock(t: ProposalRow, readerId: string): Promise<any> {
 }
 
 /**
+ * The last trade that ended between two people, for the entry's sentence.
+ *
+ * ONLY A TRADE THAT WAS SENT (rehearsal, 5 December 2026). An assistant that
+ * drafts a trade, then drafts it again with a change (money added, say), leaves
+ * the first draft unsent. When the second is accepted, the first is closed for
+ * its things having gone, a moment AFTER the acceptance, so "the latest to
+ * change" was the dead draft, and both assistants were told the trade had
+ * closed with nothing coming off when it had been agreed. A draft nobody sent
+ * was never between the two of them, so it is never the last trade. (Only one
+ * sent trade is open on a pairing at a time, so no sent one closes after an
+ * acceptance the same way.)
+ */
+export const LAST_TRADE_SQL = `SELECT * FROM trade_proposals
+        WHERE pairing_id = $1 AND state NOT IN ('open', 'awaiting-send', 'superseded')
+          AND sent_at IS NOT NULL
+          AND updated_at > now() - make_interval(days => $2::int)
+        ORDER BY updated_at DESC LIMIT 1`;
+
+/**
  * The trade part of a pairing's entry, for one reader: the open trade (or
  * this reader's draft), the sentence to lead with, and what to do; or, where
  * a trade both lists allow could be put, how. Read-only, bar marking a trade
@@ -1629,12 +1648,7 @@ export async function tradeForEntry(
         fields: { trade: { ...block, note: sb(sentence), what_to_do: whatToDo }, trade_waiting_on_you: theirs },
       };
     }
-    const last = await getPool().query(
-      `SELECT * FROM trade_proposals
-        WHERE pairing_id = $1 AND state NOT IN ('open', 'awaiting-send', 'superseded')
-          AND NOT (state = 'withdrawn' AND sent_at IS NULL)
-          AND updated_at > now() - make_interval(days => $2::int)
-        ORDER BY updated_at DESC LIMIT 1`,
+    const last = await getPool().query(LAST_TRADE_SQL,
       [p.id, LAST_TRADE_SHOWN_DAYS],
     );
     const ended = last.rows[0] as ProposalRow | undefined;

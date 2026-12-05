@@ -486,8 +486,8 @@ async function run(sql: string, params: any[] = []): Promise<{ rows: any[]; rowC
   }
   if (s.startsWith('SELECT * FROM trade_proposals WHERE pairing_id = $1 AND state NOT IN')) {
     const rows = world.proposals
-      .filter((p) => p.pairing_id === params[0] && !['open', 'awaiting-send', 'superseded'].includes(p.state) && !(p.state === 'withdrawn' && !p.sent_at))
-      .sort((a, b) => b.created_at - a.created_at);
+      .filter((p) => p.pairing_id === params[0] && !['open', 'awaiting-send', 'superseded'].includes(p.state) && !!p.sent_at)
+      .sort((a, b) => Number(b.updated_at ?? b.created_at) - Number(a.updated_at ?? a.created_at));
     return res(rows.slice(0, 1));
   }
   if (s.includes("WHERE m.id = $1 AND c.sale = 'best-offer'")) return res([]);
@@ -1123,6 +1123,24 @@ describe('what each assistant and each page sees', () => {
     await trades.answerTrade(cfg, BEPPE, r.trade_id, 'decline');
     expect((await trades.tradeForEntry(world.pairings[0], ANA, true)).lead).toBe(trades.LAST_TRADE_DECLINED_TO_PROPOSER);
     expect((await trades.tradeForEntry(world.pairings[0], BEPPE, true)).lead).toBe(trades.LAST_TRADE_DECLINED_TO_RECIPIENT);
+  });
+
+  it('an unsent draft closed after an acceptance is never the last trade (rehearsal, 5 Dec 2026)', async () => {
+    // The assistant drafts once, then again with a change, and the human sends the second.
+    const dead = await propose(ANA, P.ab, [[C.levers, 1]], [[C.tool, 1]], { note: 'first go' });
+    const live = await propose(ANA, P.ab, [[C.levers, 2]], [[C.tool, 1]], { note: 'second go' });
+    await trades.sendTradeByHuman(live.trade_id, ANA, 'counter', cfg);
+    await trades.acceptTradeByHuman(live.trade_id, BEPPE, 'counter', cfg);
+    // The first draft is closed a moment after, for its things having gone.
+    const d = world.proposals.find((x) => x.id === dead.trade_id);
+    if (d.state === 'awaiting-send') Object.assign(d, { state: 'closed', closed_because: 'taken_down' });
+    d.updated_at = Date.now() + 60_000;
+    for (const who of [ANA, BEPPE]) {
+      const e = await trades.tradeForEntry(world.pairings[0], who, true);
+      expect(e.lead).not.toBe(trades.LAST_TRADE_CLOSED_SENTENCE);
+      expect((e.fields.last_trade as any)?.trade_id).toBe(live.trade_id);
+    }
+    expect(trades.LAST_TRADE_SQL).toContain('AND sent_at IS NOT NULL');
   });
 
   it('the accept page lists both sides, the note as theirs, and what comes off the list, before the press', async () => {
