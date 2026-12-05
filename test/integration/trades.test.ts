@@ -325,7 +325,9 @@ d('trades between two lists: money one way on top', () => {
     [cleo, dario] = await Promise.all([bootstrapActor('Cleo', 'Holt'), bootstrapActor('Dario', 'Bruce')]);
     const c1 = await postCashList(cleo.accessToken, {
       shared: cashShared('offering'),
-      items: [{ name: 'brake lever set', identifiers: [{ kind: 'model number', value: CASH_LEVERS }], quantity: 1 }],
+      // Two, as in the trade above, so one is left after the trade and the
+      // pairing entry is still there to carry its last_trade sentence.
+      items: [{ name: 'brake lever set', identifiers: [{ kind: 'model number', value: CASH_LEVERS }], quantity: 2 }],
     });
     await postCashList(cleo.accessToken, {
       shared: cashShared('looking_for'),
