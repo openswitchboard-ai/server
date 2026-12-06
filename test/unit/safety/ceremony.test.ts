@@ -8,7 +8,7 @@
  * the end. No real key is created anywhere.
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import { createHash, createPublicKey } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,7 @@ import {
   type RowSource,
 } from '../../../src/safety/ceremony.js';
 import { entryParams } from '../../../src/safety/ledger.js';
-import { generateSafetyKeypair, zeroize } from '../../../src/safety/keys.js';
+import { fingerprintOf, generateSafetyKeypair, publicKeyFromPem, zeroize } from '../../../src/safety/keys.js';
 import type { IntakeItem, Verdict } from '../../../src/intake/types.js';
 
 const tmp = mkdtempSync(join(tmpdir(), 'osb-ceremony-'));
@@ -38,7 +38,7 @@ const MATCH = 'cccccccc-3333-4333-8333-cccccccccccc';
 
 /** The keypair the whole file works from, made the way the script makes it. */
 const key = generateSafetyKeypair();
-const publicKey = createPublicKey(key.publicPem);
+const publicKey = publicKeyFromPem(key.publicPem);
 const shareTexts = splitPrivateKey(key.privateRaw).map((s) => shareFile(s, key.fingerprint));
 zeroize(key.privateRaw);
 
@@ -109,6 +109,17 @@ describe('share files', () => {
       expect(text).not.toContain(key.publicPem.trim());
       expect(text).toContain('One of them opens nothing at all');
     }
+  });
+
+  it('say whether the key is the post-quantum hybrid, and v1 shares still rebuild their key', () => {
+    for (const text of shareTexts) expect(text).toContain('key: x25519 + ml-kem-768 (v2');
+    const old = generateSafetyKeypair({ postQuantum: false });
+    const oldTexts = splitPrivateKey(old.privateRaw).map((s) => shareFile(s, old.fingerprint));
+    zeroize(old.privateRaw);
+    expect(oldTexts[0]).toContain('key: x25519 (v1)');
+    const back = privateKeyFromShares([parseShareFile(oldTexts[0]!), parseShareFile(oldTexts[2]!)]);
+    expect(back.mlkem).toBeUndefined();
+    expect(fingerprintOf(back)).toBe(old.fingerprint);
   });
 
   it('catch a share that was transcribed wrong before anyone wastes an hour', () => {
@@ -221,7 +232,7 @@ describe('two keyholders, one bundle', () => {
       id: '33333333-3333-4333-8333-333333333333',
       ...(() => {
         const p = entryParams(
-          createPublicKey(stranger.publicPem),
+          publicKeyFromPem(stranger.publicPem),
           { door: 'message', sender_account: ACCOUNT, text: 'sealed elsewhere' },
           { outcome: 'pass', checks: [] },
         );
@@ -279,7 +290,7 @@ describe('the generate script itself', () => {
     // An entry written to THAT public key — the one the script just printed —
     // and opened by two of the shares it just wrote.
     const p = entryParams(
-      createPublicKey(pem),
+      publicKeyFromPem(pem),
       { door: 'posting', sender_account: ACCOUNT, text: 'a mountain bike, barely ridden' },
       { outcome: 'pass', checks: [] },
     );
