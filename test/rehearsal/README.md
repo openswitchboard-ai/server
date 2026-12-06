@@ -66,11 +66,11 @@ before, and the run says so once:
 | `REHEARSAL_ANTHROPIC_KEY_FILE` | `~/.osb-rehearsal-anthropic-key` | the key file; a person puts it there |
 | `REHEARSAL_BEDROCK` | unset | `1` sends every Claude call through Bedrock, key file or not |
 | `REHEARSAL_CLAUDE_BEDROCK` | `1` | with no key file: `0` falls back to a plain `ANTHROPIC_API_KEY` |
-| `REHEARSAL_CLAUDE_MODEL` | `claude-haiku-4-5` (API), `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Bedrock) | named on every turn and recorded by name |
-| `REHEARSAL_HUMAN_API_MODEL` / `REHEARSAL_HUMAN_MODEL` | `claude-haiku-4-5` / the Bedrock Haiku id | the simulated humans' model on each road |
+| `REHEARSAL_CLAUDE_MODEL` | `claude-haiku-5-5` (API), `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Bedrock) | named on every turn and recorded by name |
+| `REHEARSAL_HUMAN_API_MODEL` / `REHEARSAL_HUMAN_MODEL` | `claude-haiku-5-5` / the Bedrock Haiku id (still 4.5) | the simulated humans' model on each road |
 
-Haiku 4.5 is about two tenths of a cent a turn, so a six-run series is small
-change. It is also the honest test: the manual-delivery faults this suite
+Haiku is cheap, so a six-run series is small change: about two tenths of a cent
+a turn on 4.5 (Bedrock), and a tenth of that rate card on 5.5 (API). It is also the honest test: the manual-delivery faults this suite
 exists to find are the ones a smaller model hits first, and most people will
 not arrive on the largest model.
 

@@ -5,13 +5,23 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
-import { askClaude, fallbackReason, type ClaudeAsk, type ClaudeDeps } from '../../src/claude.js';
+import {
+  askClaude,
+  ClaudeRefusal,
+  directRequest,
+  fallbackReason,
+  JSON_ONLY_LINE,
+  readDirect,
+  THINKING_HEADROOM_TOKENS,
+  type ClaudeAsk,
+  type ClaudeDeps,
+} from '../../src/claude.js';
 import type { Config } from '../../src/config.js';
 
 const cfg = {
   anthropicKeySecret: 'openswitchboard/anthropic-api-key',
   anthropicKeyRegion: 'ap-southeast-2',
-  anthropicModel: 'claude-haiku-4-5',
+  anthropicModel: 'claude-haiku-5-5',
   bedrockModelId: 'us.anthropic.claude-haiku-4-5',
 } as Config;
 
@@ -134,10 +144,70 @@ describe('askClaude', () => {
 describe('fallbackReason', () => {
   it('leaves errors that are not the API\'s own alone', () => {
     expect(fallbackReason(new Error('a bug of ours'))).toBeUndefined();
-    expect(fallbackReason(apiError(404, 'model: claude-haiku-4-5', 'not_found_error'))).toBeUndefined();
+    expect(fallbackReason(apiError(404, 'model: claude-haiku-5-5', 'not_found_error'))).toBeUndefined();
   });
 
   it('reads a billing error as one', () => {
     expect(fallbackReason(apiError(402, 'Payment required', 'billing_error'))).toBe('billing');
+  });
+});
+
+describe('directRequest (Claude Haiku 5.5)', () => {
+  const req = directRequest('claude-haiku-5-5', ask);
+
+  it('leaves the prefill off, because 5.5 answers an assistant turn last with a 400', () => {
+    expect(req.messages).toEqual([ask.messages[0]]);
+    expect(req.messages[req.messages.length - 1]?.role).toBe('user');
+    // Bedrock's copy of the ask keeps its prefill.
+    expect(ask.messages).toHaveLength(2);
+  });
+
+  it('asks for the bare object in the system prompt instead', () => {
+    expect(req.system).toBe(`${ask.system}\n\n${JSON_ONLY_LINE}`);
+  });
+
+  it('sets effort low, sends no sampling or thinking-budget parameter, and gives thinking room', () => {
+    expect(req.output_config).toEqual({ effort: 'low' });
+    expect(req.max_tokens).toBe(ask.max_tokens + THINKING_HEADROOM_TOKENS);
+    for (const k of ['temperature', 'top_p', 'top_k', 'thinking', 'fallbacks']) expect(req).not.toHaveProperty(k);
+    expect(req.model).toBe('claude-haiku-5-5');
+  });
+
+  it('passes an ask that has no prefill through as it is', () => {
+    const plain = directRequest('claude-haiku-5-5', { ...ask, messages: [ask.messages[0]!] });
+    expect(plain.messages).toEqual([ask.messages[0]]);
+  });
+});
+
+describe('readDirect (Claude Haiku 5.5)', () => {
+  const text = (t: string) => ({ type: 'text' as const, text: t, citations: null });
+  const thinking = { type: 'thinking' as const, thinking: '', signature: 'sig' };
+
+  it('reads text blocks by type, past leading thinking blocks', () => {
+    expect(readDirect({ stop_reason: 'end_turn', content: [thinking, text('{"spam":false}')] })).toBe('"spam":false}');
+  });
+
+  it('returns the rest of the object after its brace, as Bedrock does, however the brace arrived', () => {
+    expect(readDirect({ stop_reason: 'end_turn', content: [text('```json\n{"spam":true}\n```')] })).toBe(
+      '"spam":true}\n```',
+    );
+    expect(readDirect({ stop_reason: 'end_turn', content: [text('"spam":true}')] })).toBe('"spam":true}');
+  });
+
+  it('answers a refusal before it reads any content', () => {
+    expect(() => readDirect({ stop_reason: 'refusal', content: [text('{"spam":false}')] })).toThrow(ClaudeRefusal);
+  });
+});
+
+describe('a refusal from the Claude API', () => {
+  it('goes to Bedrock with one warning line, like any other answer the API could not give', async () => {
+    const { deps, seen } = roads({
+      direct: async () => {
+        throw new ClaudeRefusal();
+      },
+    });
+    expect(await askClaude(cfg, ask, deps)).toBe('"spam":true}');
+    expect(seen.bedrock).toEqual([ask]);
+    expect(seen.warnings).toEqual([{ event: 'claude-api-fallback', reason: 'refusal' }]);
   });
 });

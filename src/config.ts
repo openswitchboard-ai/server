@@ -276,7 +276,7 @@ export function loadConfig(): Config {
     consentLogBucket: required('CONSENT_LOG_BUCKET'),
     identityKeyArn: required('IDENTITY_KEY_ARN'),
     bedrockModelId: required('BEDROCK_MODEL_ID'),
-    anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5',
+    anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5',
     anthropicKeySecret: process.env.ANTHROPIC_KEY_SECRET || undefined,
     anthropicKeyRegion: process.env.ANTHROPIC_KEY_REGION || 'ap-southeast-2',
     bedrockEmbedModelId: process.env.BEDROCK_EMBED_MODEL_ID ?? 'amazon.titan-embed-text-v2:0',

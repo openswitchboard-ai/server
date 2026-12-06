@@ -4,10 +4,11 @@
  * The three screens (intake/checks/modelScreen.ts, both shapes, and
  * intake/checks/messageSafety.ts) used to call Haiku on Bedrock directly. The
  * organisation now has Claude API credits, so the same model is asked through
- * the Claude API, with the same system prompt, the same turns and the same
- * prefilled brace, and Bedrock answers whenever that cannot: no key yet, the
- * API out of reach or overloaded, or the credits run out. A screen never fails
- * for want of the cheaper road while the old one is open.
+ * the Claude API (Haiku 5.5), with the same system prompt and turns, less the
+ * prefilled brace that model refuses (see directRequest), and Bedrock answers
+ * whenever that cannot: no key yet, the API out of reach or overloaded, the
+ * credits run out, or the model declines. A screen never fails for want of the
+ * cheaper road while the old one is open.
  *
  * WHAT FALLS BACK, AND WHAT DOES NOT. A connection that never completed, a
  * timeout, a 429, any 5xx (529 overloaded among them), a key the API refuses
@@ -81,6 +82,8 @@ export async function askClaude(cfg: Config, ask: ClaudeAsk, deps: ClaudeDeps = 
 
 /** Why an error from the Claude API sends the ask to Bedrock, or undefined where it does not. */
 export function fallbackReason(e: unknown): string | undefined {
+  // Haiku 5.5's safety classifiers can decline with a 200; Haiku 4.5 on Bedrock has none.
+  if (e instanceof ClaudeRefusal) return 'refusal';
   // Connection errors carry no status; a timeout is one of them.
   if (e instanceof Anthropic.APIConnectionError) return 'unreachable';
   if (!(e instanceof Anthropic.APIError) || e.status === undefined) return undefined;
@@ -134,8 +137,57 @@ async function askDirect(cfg: Config, key: string, ask: ClaudeAsk): Promise<stri
     // default two retries and ten-minute timeout is a posting nobody sees.
     clientCache = { key, client: new Anthropic({ apiKey: key, maxRetries: 1, timeout: 30_000 }) };
   }
-  const r = await clientCache.client.messages.create({ model: cfg.anthropicModel, ...ask });
-  return r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+  const r = await clientCache.client.messages.create(directRequest(cfg.anthropicModel, ask));
+  return readDirect(r);
+}
+
+/** Room for Haiku 5.5's thinking ahead of the answer, on top of what the screen sized for the verdict. */
+export const THINKING_HEADROOM_TOKENS = 1024;
+
+/** The line that takes the place of the prefilled brace, which Haiku 5.5 refuses (400). */
+export const JSON_ONLY_LINE =
+  'Reply with the JSON object only, as the first thing you write: it starts with {, with no preamble and no code fence.';
+
+/**
+ * The Claude API body for an ask. Haiku 5.5 rejects an assistant prefill, so
+ * the closing turn of the ask (the open brace the screens write for Bedrock) is
+ * left off and the system prompt asks for the bare object instead. Effort is
+ * low: these are short, high-volume classifications. Thinking is on by default
+ * on 5.5 and counts toward max_tokens, so the cap carries headroom for it (the
+ * tokenizer also counts about 30% more tokens than 4.5's).
+ */
+export function directRequest(model: string, ask: ClaudeAsk): Anthropic.MessageCreateParamsNonStreaming {
+  const last = ask.messages[ask.messages.length - 1];
+  const messages = last?.role === 'assistant' ? ask.messages.slice(0, -1) : ask.messages;
+  return {
+    model,
+    max_tokens: ask.max_tokens + THINKING_HEADROOM_TOKENS,
+    system: `${ask.system}\n\n${JSON_ONLY_LINE}`,
+    messages,
+    output_config: { effort: 'low' },
+  };
+}
+
+/** Raised for a 200 the model declined; it goes to Bedrock like any other answer the API could not give. */
+export class ClaudeRefusal extends Error {
+  constructor() {
+    super('the Claude API declined the request');
+    this.name = 'ClaudeRefusal';
+  }
+}
+
+/**
+ * The answer's text in the shape Bedrock gives it, the rest of the object after
+ * its opening brace, which is what the screens' parsers expect. The text blocks
+ * are read by type (a response can begin with thinking blocks), a refusal is
+ * handled before any content is read, and a model that wrote the brace anyway
+ * has it taken off.
+ */
+export function readDirect(r: Pick<Anthropic.Message, 'content' | 'stop_reason'>): string {
+  if (r.stop_reason === 'refusal') throw new ClaudeRefusal();
+  const text = r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+  const brace = text.indexOf('{');
+  return brace === -1 ? text : text.slice(brace + 1);
 }
 
 async function askBedrock(cfg: Config, ask: ClaudeAsk): Promise<string> {
