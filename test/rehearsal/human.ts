@@ -215,6 +215,8 @@ function modelSimulator(sheet: FactSheet, call: (ask: HumanAsk) => Promise<strin
 // Room for three page links: each is ~110 characters of token text, and at
 // 160 a third link was cut off mid-token.
 const HUMAN_MAX_TOKENS = 600;
+/** Added on the Claude API road only: Haiku 5.5's thinking is paid for out of max_tokens. */
+const HUMAN_API_THINKING_HEADROOM = 1024;
 
 /** Through Bedrock, billed to the AWS account: the road before 18 November 2026, and the fallback. */
 export function bedrockSimulator(sheet: FactSheet): Simulator {
@@ -250,7 +252,22 @@ export function bedrockSimulator(sheet: FactSheet): Simulator {
 export function apiSimulator(sheet: FactSheet, apiKey: string): Simulator {
   const client = new Anthropic({ apiKey, maxRetries: 0, timeout: HUMAN_TIMEOUT_MS });
   return modelSimulator(sheet, async ({ system, messages, signal }) => {
-    const r = await client.messages.create({ model: HUMAN_API_MODEL, max_tokens: HUMAN_MAX_TOKENS, system, messages }, { signal });
+    const r = await client.messages.create(
+      {
+        model: HUMAN_API_MODEL,
+        // Haiku 5.5 thinks by default and thinking counts toward max_tokens, so
+        // the cap carries room for it; effort is low, the person is a few
+        // plain sentences held to a sheet.
+        max_tokens: HUMAN_MAX_TOKENS + HUMAN_API_THINKING_HEADROOM,
+        output_config: { effort: 'low' },
+        system,
+        messages,
+      },
+      { signal },
+    );
+    // A 200 can be a refusal (stop_reason "refusal"): no words, so the run's
+    // own "produced no words" failure is the honest outcome, named properly.
+    if (r.stop_reason === 'refusal') throw new Error('the simulated human was declined by the Claude API (stop_reason refusal)');
     return r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
   });
 }

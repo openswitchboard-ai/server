@@ -82,7 +82,7 @@ const REHEARSAL_CLAUDE_CONFIG_DIR = process.env.REHEARSAL_CLAUDE_CONFIG_DIR ?? '
 const REHEARSAL_CLAUDE_MODEL =
   process.env.REHEARSAL_CLAUDE_MODEL ?? 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
 /** The same model by its Claude API name, for a driver given a key (18 November 2026). */
-const REHEARSAL_CLAUDE_API_MODEL = process.env.REHEARSAL_CLAUDE_MODEL ?? 'claude-haiku-4-5';
+const REHEARSAL_CLAUDE_API_MODEL = process.env.REHEARSAL_CLAUDE_MODEL ?? 'claude-haiku-5-5';
 
 /**
  * THE THIRD ASSISTANT SIGNS IN THROUGH BEDROCK, ON THE AWS CREDENTIALS THE
