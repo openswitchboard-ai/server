@@ -313,14 +313,14 @@ describe('the tool, the families and the manual move together', () => {
     expect(s.text).not.toMatch(/There is no money in a trade here/);
     expect(s.text).toContain('Money goes in cash, one sum one way');
     expect(s.text).toContain('the switchboard holds none of it, and there is no settle step for it');
-    expect(MANUAL.version).toBe(98);
+    expect(MANUAL.version).toBeGreaterThanOrEqual(98);
     const entry = MANUAL_CHANGELOG.find((c) => c.version === 98)!;
     expect(entry.note).toContain('propose_trade takes an optional cash');
     expect(lintEmailCopy(entry.note)).toEqual([]);
     expect(MANUAL_CHANGELOG.at(-1)!.version).toBe(MANUAL.version);
     const published = readFileSync(join(root, 'docs', 'manual.md'), 'utf8');
     expect(published).toContain(s.text);
-    expect(published).toContain('version 98');
+    expect(published).toContain(`version ${MANUAL.version}`);
   });
 
   it('the migration lets money in, one way, between the two people only', () => {

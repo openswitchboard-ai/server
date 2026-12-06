@@ -895,7 +895,11 @@ describe('and the body carries all six, where a fresh session reads them', () =>
     expect(para).toMatch(/never wait on a page your human has not been given/i);
     // The sentence an assistant actually wrote, quoted so it can be recognised.
     expect(para).toContain("let me know once you've pressed it");
-    expect(para).toMatch(/those are sentences you never write while the wait is open to you/i);
+    expect(para).toMatch(/never close a turn with "let me know once you've pressed it" while the wait is open to you/i);
+    // Claude's apps fold words written before a tool call out of sight, so
+    // there the link ends the reply and the wait comes on the next turn
+    // (version 99, matching the Claude tool wording).
+    expect(para).toMatch(/One exception: where words written before a tool call are folded out of sight, as in Claude's apps/);
     // And the way out for a client that cannot hold the call.
     expect(para).toMatch(/where your client will not hold a call that long/i);
   });

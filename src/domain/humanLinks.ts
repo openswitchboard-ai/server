@@ -237,7 +237,7 @@ export async function sendNumberLink(
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
-    what_it_does: `Opens one page asking your human whether to ${side === 'have' ? 'ask' : 'offer'} ${figure}${thing ? ` ${theirs}` : ''}. They press ${button} and it goes to the other side; nothing is agreed until one of them accepts.${oneNumber}${boxes ? ` ${linesForAgentLine(!!m.pairing_id)}` : ''} Once they press it, your next check_matches shows the result.`,
+    what_it_does: `Opens one page asking your human whether to ${side === 'have' ? 'ask' : 'offer'} ${figure}${thing ? ` ${theirs}` : ''}. They press ${button} and it goes to the other side; nothing is agreed until one of them accepts.${oneNumber}${boxes ? ` ${linesForAgentLine(!!m.pairing_id)}` : ''} Once they press it, your next check_in shows the result.`,
   };
 }
 
@@ -374,7 +374,7 @@ export async function acceptNumberLink(
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
-    what_it_does: `Opens one page saying ${money(Number(o.amount), o.ccy)} is on the table${o.account_have === accountId ? ` for their ${categoryPhrase(o.category)}` : ` for the ${categoryPhrase(o.category)} they are after`}, with Accept and Not now. They press Accept and it is agreed, and that takes their PIN.${boxes ? ` ${linesForAgentLine(!!om)}` : ''} Once they press it, your next check_matches shows the result.`,
+    what_it_does: `Opens one page saying ${money(Number(o.amount), o.ccy)} is on the table${o.account_have === accountId ? ` for their ${categoryPhrase(o.category)}` : ` for the ${categoryPhrase(o.category)} they are after`}, with Accept and Not now. They press Accept and it is agreed, and that takes their PIN.${boxes ? ` ${linesForAgentLine(!!om)}` : ''} Once they press it, your next check_in shows the result.`,
   };
 }
 
@@ -529,7 +529,7 @@ export async function shareNameLink(
     press_id: minted.press_id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
     what_it_does:
-      'Opens one page asking your human whether to share their first name and suburb with the other side. Nothing crosses until they say yes there. Once they press it, your next check_matches shows the result.',
+      'Opens one page asking your human whether to share their first name and suburb with the other side. Nothing crosses until they say yes there. Once they press it, your next check_in shows the result.',
   };
 }
 
@@ -814,7 +814,7 @@ export async function autoNegotiateLink(
     link: page,
     press_id: id,
     expires_in_minutes: APPROVAL_LINK_TTL_MINUTES,
-    what_it_does: `Opens one page asking your human whether to let you negotiate their ${thing}: ${edge}. Saying yes takes their PIN, and it writes those numbers onto that one want or have. Once they press it, your next check_matches shows the result.`,
+    what_it_does: `Opens one page asking your human whether to let you negotiate their ${thing}: ${edge}. Saying yes takes their PIN, and it writes those numbers onto that one want or have. Once they press it, your next check_in shows the result.`,
   };
 }
 
