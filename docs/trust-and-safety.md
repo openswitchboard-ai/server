@@ -129,8 +129,14 @@ reporting path below and nowhere else.
   Other records outlive the window, and the public pages list them: see
   "What we hold" under the law-enforcement runbook below.
 - Built as a Postgres table (`ledger_entries`, migration 033), encrypted per
-  row: X25519 + HKDF wraps a fresh AES-256-GCM key for each entry, the private
-  half split 2-of-3 with Shamir and never on a server. A held item keeps its
+  row: X25519 and ML-KEM-768 together (a post-quantum hybrid, December 2026;
+  keys made before then are X25519 alone) + HKDF wrap a fresh AES-256-GCM key
+  for each entry, the private half split 2-of-3 with Shamir and never on a
+  server. Reading a row means breaking both, so a copy taken today stays shut
+  even against a future quantum computer. Switching keys: run
+  `scripts/safety/generate.mts` with the keyholders, put the new public half in
+  SAFETY_PUBLIC_KEY, and keep the old shares thirty days (ninety where a row is
+  preserved), because rows sealed before the switch still open only under them. A held item keeps its
   body (a review with the words removed is no review); a refused one keeps the
   reason code only.
 - The stores this section covers are `ledger_entries` (migration 033, thirty

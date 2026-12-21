@@ -10,7 +10,7 @@
   "description": "OpenSwitchboard core switchboard service: MCP endpoint, OAuth 2.1, domain core, screening pipeline.",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "build": "tsc",
