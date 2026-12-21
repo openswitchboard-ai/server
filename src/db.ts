@@ -57,7 +57,14 @@ export async function initDb(cfg: Config): Promise<pg.Pool> {
     // in this task: a failover, a lock nobody lets go of or a transaction left
     // open used to keep one of them until the task died. A minute is far past
     // any statement the service runs; the migrations lift it for themselves.
-    connectionTimeoutMillis: 10_000,
+    //
+    // THE CONNECT WAIT COVERS A RESUME (21 December 2026). Both databases may
+    // pause when idle (minimum capacity 0), and the first connection after a
+    // pause waits while the database wakes: about 15 seconds, and longer after
+    // a day asleep. Ten seconds turned that wait into a failed request, so the
+    // wait is 45 seconds: long enough for a resume, and still well inside the
+    // load balancer's 60-second idle timeout.
+    connectionTimeoutMillis: 45_000,
     statement_timeout: 60_000,
     idle_in_transaction_session_timeout: 60_000,
   });

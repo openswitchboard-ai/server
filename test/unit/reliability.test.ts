@@ -120,7 +120,7 @@ describe('M20: one failing account does not stop the tick', () => {
 describe('M21: the pool cannot be held for ever, and does not end the task', () => {
   const d = read('src/db.ts');
   it('has limits and an error listener', () => {
-    expect(d).toContain('connectionTimeoutMillis: 10_000');
+    expect(d).toContain('connectionTimeoutMillis: 45_000');
     expect(d).toContain('statement_timeout: 60_000');
     expect(d).toContain('idle_in_transaction_session_timeout: 60_000');
     expect(d).toContain("pool.on('error'");
