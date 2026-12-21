@@ -22,6 +22,7 @@ import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
+import { readParameter } from '../storedSecret.js';
 import { secretsManager } from '../aws.js';
 import type { Config } from '../config.js';
 
@@ -119,6 +120,8 @@ function hostFor(cfg: Config): KnownImageHost {
   return {
     async secret() {
       if (!cfg.knownImageSecretArn) throw new Error('the known-image secret is not configured');
+      const fromParameter = await readParameter(cfg.storedParams?.knownImage);
+      if (fromParameter !== undefined) return fromParameter;
       const r = await secretsManager.send(
         new GetSecretValueCommand({ SecretId: cfg.knownImageSecretArn }),
       );

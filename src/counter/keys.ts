@@ -27,6 +27,7 @@
  */
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { secretsManager } from '../aws.js';
+import { readParameter } from '../storedSecret.js';
 import type { Config } from '../config.js';
 
 export interface CounterKeys {
@@ -63,11 +64,15 @@ export async function initCounterKeys(cfg: Config): Promise<void> {
     };
     return;
   }
-  if (!cfg.counterKeysSecretArn) throw new Error('COUNTER_KEYS_SECRET_ARN missing');
-  const r = await secretsManager.send(
-    new GetSecretValueCommand({ SecretId: cfg.counterKeysSecretArn }),
-  );
-  const s = JSON.parse(r.SecretString ?? '{}');
+  let raw = await readParameter(cfg.storedParams?.counterKeys);
+  if (raw === undefined) {
+    if (!cfg.counterKeysSecretArn) throw new Error('COUNTER_KEYS_SECRET_ARN missing');
+    const r = await secretsManager.send(
+      new GetSecretValueCommand({ SecretId: cfg.counterKeysSecretArn }),
+    );
+    raw = r.SecretString;
+  }
+  const s = JSON.parse(raw ?? '{}');
   if (!s.link_hmac_key || !s.cookie_key) {
     throw new Error('counter keys secret is missing link_hmac_key/cookie_key');
   }

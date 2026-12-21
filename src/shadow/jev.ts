@@ -49,6 +49,7 @@
  * callers are already wrapped as well — this is the inner of two belts.
  */
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
+import { readParameter } from '../storedSecret.js';
 import { secretsManager } from '../aws.js';
 import type { Config } from '../config.js';
 
@@ -340,8 +341,12 @@ async function apiKey(cfg: Config): Promise<string> {
   const s = state;
   if (s && s.key && Date.now() - (s.keyFetchedAt ?? 0) < 5 * 60_000) return s.key;
   if (!cfg.jevSecretArn) throw new Error('jev secret is not configured');
-  const r = await secretsManager.send(new GetSecretValueCommand({ SecretId: cfg.jevSecretArn }));
-  const json = JSON.parse(r.SecretString ?? '{}');
+  let raw = await readParameter(cfg.storedParams?.jev);
+  if (raw === undefined) {
+    const r = await secretsManager.send(new GetSecretValueCommand({ SecretId: cfg.jevSecretArn }));
+    raw = r.SecretString;
+  }
+  const json = JSON.parse(raw ?? '{}');
   if (!json.apiKey) throw new Error('jev secret is missing apiKey');
   if (s) {
     s.key = String(json.apiKey);

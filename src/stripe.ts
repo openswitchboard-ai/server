@@ -21,6 +21,7 @@ import {
 } from '@aws-sdk/client-secrets-manager';
 import { secretsManager } from './aws.js';
 import type { Config } from './config.js';
+import { readParameter, writeParameter } from './storedSecret.js';
 
 export const STRIPE_WEBHOOK_PATH = '/stripe/webhook';
 
@@ -50,6 +51,8 @@ interface StripeState {
   client?: Stripe;
   secretJson?: Record<string, string>;
   secretFetchedAt?: number;
+  /** Where the stored JSON was read from, so the webhook secret is written back there. */
+  secretFrom?: 'parameter' | 'secret';
   webhookSecret?: string;
 }
 
@@ -71,10 +74,15 @@ async function loadSecretJson(force = false): Promise<Record<string, string>> {
   if (!force && s.secretJson && Date.now() - (s.secretFetchedAt ?? 0) < 5 * 60_000) {
     return s.secretJson;
   }
-  const r = await secretsManager.send(
-    new GetSecretValueCommand({ SecretId: s.cfg.stripeSecretArn }),
-  );
-  const json = JSON.parse(r.SecretString ?? '{}');
+  let raw = await readParameter(s.cfg.storedParams?.stripe);
+  s.secretFrom = raw === undefined ? 'secret' : 'parameter';
+  if (raw === undefined) {
+    const r = await secretsManager.send(
+      new GetSecretValueCommand({ SecretId: s.cfg.stripeSecretArn }),
+    );
+    raw = r.SecretString;
+  }
+  const json = JSON.parse(raw ?? '{}');
   if (!json.secret_key) throw new Error('stripe secret is missing secret_key');
   s.secretJson = json;
   s.secretFetchedAt = Date.now();
@@ -147,12 +155,16 @@ export async function ensureWebhookEndpoint(cfg: Config): Promise<void> {
   });
   if (!ep.secret) throw new Error('stripe returned no webhook signing secret');
   const merged = { ...json, webhook_secret: ep.secret };
-  await secretsManager.send(
-    new PutSecretValueCommand({
-      SecretId: cfg.stripeSecretArn,
-      SecretString: JSON.stringify(merged),
-    }),
-  );
+  if (s.secretFrom === 'parameter' && cfg.storedParams?.stripe) {
+    await writeParameter(cfg.storedParams.stripe, JSON.stringify(merged));
+  } else {
+    await secretsManager.send(
+      new PutSecretValueCommand({
+        SecretId: cfg.stripeSecretArn,
+        SecretString: JSON.stringify(merged),
+      }),
+    );
+  }
   s.secretJson = merged;
   s.webhookSecret = ep.secret;
 }

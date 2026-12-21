@@ -26,6 +26,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { readParameter } from './storedSecret.js';
 import { bedrock } from './aws.js';
 import type { Config } from './config.js';
 
@@ -119,8 +120,11 @@ async function loadKeyFromSecret(cfg: Config): Promise<string | undefined> {
   keyClient ??= new SecretsManagerClient({ region: cfg.anthropicKeyRegion });
   let value: string | undefined;
   try {
-    const r = await keyClient.send(new GetSecretValueCommand({ SecretId: cfg.anthropicKeySecret }));
-    value = r.SecretString?.trim() || undefined;
+    const fromParameter = await readParameter(cfg.storedParams?.anthropicKey, cfg.anthropicKeyRegion);
+    const raw =
+      fromParameter ??
+      (await keyClient.send(new GetSecretValueCommand({ SecretId: cfg.anthropicKeySecret }))).SecretString;
+    value = raw?.trim() || undefined;
   } catch (e) {
     // Not created yet reads as no key, and is believed for the same five
     // minutes. Anything else (no permission, Secrets Manager down) is thrown

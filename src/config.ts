@@ -66,6 +66,19 @@ export interface Config {
    *  when both COUNTER_LINK_HMAC_KEY and COUNTER_COOKIE_KEY are provided
    *  directly (local test harness). */
   counterKeysSecretArn?: string;
+  /** PARAMETER STORE FIRST (cost review item 8, 22 December 2026). The
+   *  hand-made secrets move to encrypted Parameter Store entries holding the
+   *  same value. Each one named here is read first; while it does not exist
+   *  yet, the Secrets Manager secret above or below is read instead
+   *  (src/storedSecret.ts). The fallback goes once the old secrets are gone. */
+  storedParams: {
+    counterKeys?: string;
+    jev?: string;
+    knownImage?: string;
+    stripe?: string;
+    /** In anthropicKeyRegion, like the secret it replaces. */
+    anthropicKey?: string;
+  };
   /** From address for all emails (SES; domain identity is verified). */
   sesFrom: string;
   /** Reply-to for all emails (a monitored human mailbox). */
@@ -263,6 +276,13 @@ export function loadConfig(): Config {
       process.env.COUNTER_LINK_HMAC_KEY && process.env.COUNTER_COOKIE_KEY
         ? process.env.COUNTER_KEYS_SECRET_ARN
         : required('COUNTER_KEYS_SECRET_ARN'),
+    storedParams: {
+      counterKeys: process.env.COUNTER_KEYS_PARAM || undefined,
+      jev: process.env.JEV_PARAM || undefined,
+      knownImage: process.env.KNOWN_IMAGE_PARAM || undefined,
+      stripe: process.env.STRIPE_PARAM || undefined,
+      anthropicKey: process.env.ANTHROPIC_KEY_PARAM || undefined,
+    },
     sesFrom: process.env.SES_FROM ?? 'OpenSwitchboard <board@openswitchboard.ai>',
     sesReplyTo: process.env.SES_REPLY_TO ?? 'info@openswitchboard.ai',
     sesConfigurationSet: required('SES_CONFIGURATION_SET'),
