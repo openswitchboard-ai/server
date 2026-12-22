@@ -112,7 +112,9 @@ describe('what a passed item leaves behind', () => {
       .map((p) => String(p))
       .join(' ');
     expect(clear).not.toContain('Arundel');
-    expect(clear).not.toContain('0400');
+    // The whole number, spaces and all: the row's random id is hex, and on
+    // 21 December 2026 one held "0400" and failed this check by chance.
+    expect(clear).not.toContain('0400 111 222');
   });
 
   it('seals the body so that only the private half opens it', async () => {
