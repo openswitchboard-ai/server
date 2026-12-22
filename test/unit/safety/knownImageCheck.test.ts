@@ -158,6 +158,26 @@ describe('one image, one answer', () => {
     });
   });
 
+  // Parameter Store first (cost review item 8): the module gets the
+  // parameter's value once it exists, and the secret's until then.
+  it('hands the module the parameter when one is named and made', async () => {
+    const { SSMClient } = await import('@aws-sdk/client-ssm');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(SSMClient.prototype, 'send').mockResolvedValue({ Parameter: { Value: 'p1' } } as never);
+    const cfg = cfgWith({ storedParams: { knownImage: '/osb/test/photodna' } } as Partial<Config>);
+    expect((await checkKnownImage(new Uint8Array([1]), cfg))?.ref).toBe('ref-p1');
+  });
+
+  it('hands the module the secret while the named parameter is not made yet', async () => {
+    const { SSMClient, ParameterNotFound } = await import('@aws-sdk/client-ssm');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(SSMClient.prototype, 'send').mockRejectedValue(
+      new ParameterNotFound({ message: 'nf', $metadata: {} }) as never,
+    );
+    const cfg = cfgWith({ storedParams: { knownImage: '/osb/test/photodna-missing' } } as Partial<Config>);
+    expect((await checkKnownImage(new Uint8Array([1]), cfg))?.ref).toBe('ref-s1');
+  });
+
   it('reads a clean answer as no match', async () => {
     expect(await checkKnownImage(new Uint8Array([0]), cfgWith())).toEqual({
       matched: false,
